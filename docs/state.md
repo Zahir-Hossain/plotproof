@@ -23,7 +23,7 @@ Manual review: screenshots of the landing page, all three examples, a tablet wid
 - Screen reader use by a person; axe is automated only.
 - Real users. Nobody outside this session has used it.
 - Downloads inside the claude.ai hosted preview (the save capability path is implemented but untested there).
-- CI workflows have been written but have not run on GitHub (no repository yet).
+- CI workflows have not run yet. The repository is private at github.com/Zahir-Hossain/plotproof; check the Actions tab after the next push.
 
 ## Known gaps and decisions still open
 
@@ -36,7 +36,7 @@ Manual review: screenshots of the landing page, all three examples, a tablet wid
 - **Variable labels and units** for uploaded files default to the column name with no unit; there is no UI to edit them yet.
 - **Restore from report**: a JSON report cannot yet be loaded back to reproduce the state.
 - **Name**: "PlotProof" is free of established products, but about ten small GitHub repos use it. Founder to confirm.
-- **Repository**: not yet created on GitHub. Founder to decide public or private, and the account.
+- **Repository**: github.com/Zahir-Hossain/plotproof, private for now. Making it public (and turning on GitHub Pages) is the founder's call at release.
 
 ## Next milestones
 
