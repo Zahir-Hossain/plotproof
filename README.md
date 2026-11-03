@@ -74,7 +74,7 @@ Last local run (3 November 2026, Linux, Node 22, SciPy 1.18.1, NumPy 2.5.3, Play
 | Unit, property, reference, golden, false alarm and scale tests (Vitest) | 86 of 86 passed |
 | Browser workflows with axe accessibility scan (Playwright, Chromium) | 9 of 9 passed |
 
-CI on GitHub runs the same suites and the browser tests in Chromium, Firefox and WebKit (Safari's engine); see the Actions tab for the latest result.
+CI on GitHub runs the same suites, with the browser tests in Chromium, Firefox and WebKit (Safari's engine). On commit d2c25d4 all 86 unit tests and all 27 browser tests (9 per engine) passed.
 
 What the tests cover is listed in [docs/methodology.md](docs/methodology.md#validation). What they do not cover yet: Safari on a Mac (WebKit on Linux is close but not identical), screen reader testing by a person, and real users.
 
