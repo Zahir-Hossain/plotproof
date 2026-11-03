@@ -18,7 +18,7 @@ The second session was an audit of the first version. It found and fixed four su
 | `npm run lint` | passed, 0 problems |
 | `npm test` (Vitest: stats and normal quantile against SciPy, CSV parsing including European notation, every check, units and conversions, false alarm and 150,000 point scale tests, metamorphic, golden samples, report, restore round trip) | 99 of 99 passed |
 | `npm run test:e2e` locally (Playwright, Chromium: specimen, findings and alternatives, editing, rendered bar heights against reported ratios, names, the relabel or convert dialog, report restore, keyboard reading, all four exports, dark theme with light exports, print, valid and invalid upload, phone layout, axe scans in light and dark) | 11 of 11 passed |
-| GitHub Actions CI | recorded below after the push |
+| GitHub Actions CI on commit 238f3be (ubuntu, Node 22) | type check, lint, build passed; 99 of 99 unit tests; 33 of 33 browser tests (the 11 above in Chromium, Firefox and WebKit), no retries |
 
 Manual review: screenshots of the landing page, all three examples, dot charts with intervals and table views, the export menu, label editing, the unit dialog, the dark theme (landing and workspace), the print layout, 1100 px, tablet and phone widths, and an exported comparison PNG were inspected. Problems found and fixed: value labels colliding with the top of the axis, truncated category labels, misaligned chart baselines when a header wraps (fixed with CSS subgrid), slate text at 4.46:1 on paper (darkened to 4.95:1), missing h1 in the workspace, emphasis and hover state leaking into exports.
 
