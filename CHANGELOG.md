@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.0-dev, third session (3 November 2026)
+
+Fixed:
+
+- **Unit labels could silently misstate values.** The Unit field relabelled numbers without converting them: changing `ms` to `s` made a finding read "Bars start at 350 s". Declaring a unit and converting values are now separate. Changing a stated unit asks whether to convert or relabel and shows the consequence with a real value from the file. Conversions use exact factors, apply to every value and axis limit, and are recorded as a Note, in the ledger and in the report. The core refuses a display unit it cannot reach by an exact conversion.
+- A saved report could relabel a documented unit on restore; documented units are now kept, with a warning.
+- The relabel dialog's example used a fixed number; it now uses the first value in the file.
+
+Added:
+
+- Units check: a Consider finding when a column name such as `rt_ms` contradicts the stated unit, with the size of the possible misstatement.
+- Dark theme, selected and validated for its own surface; theme follows the system or the viewer's choice; exports always light.
+- Print stylesheet: controls hidden, every finding expanded, light colours.
+- Tests: units (registry, conversion metamorphic test, relabel detection, report round trip), relabel and convert dialog in the browser, dark theme with light exports, print.
+
 ## 0.1.0-dev, second session (3 November 2026)
 
 Fixed (found in an audit of the first version):

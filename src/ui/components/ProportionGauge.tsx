@@ -1,5 +1,5 @@
 import { formatRatio } from '../../core/format';
-import { theme } from '../theme';
+import { usePalette } from '../theme';
 
 interface Props {
   drawnRatio: number;
@@ -15,6 +15,7 @@ interface Props {
  * tick marks the length of the shortest bar.
  */
 export function ProportionGauge({ drawnRatio, dataRatio, shortLabel, longLabel, width = 360 }: Props) {
+  const theme = usePalette();
   const labelW = 92;
   const valueW = 54;
   const inner = width - labelW - valueW;

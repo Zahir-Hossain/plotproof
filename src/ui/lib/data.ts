@@ -20,13 +20,19 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
 }
 
 function defaultMeta(dataset: Dataset): Record<string, VariableMeta> {
-  return Object.fromEntries(dataset.columns.map((c) => [c.name, { label: c.name, unit: '', measurement: 'unknown' as const }]));
+  return Object.fromEntries(
+    dataset.columns.map((c) => [c.name, { label: c.name, unit: '', measurement: 'unknown' as const, unitSource: 'none' as const }]),
+  );
 }
 
 export async function loadSample(sample: Sample): Promise<{ loaded: LoadedData | null; issues: DataIssue[] }> {
   const { dataset, issues } = parseCsv(sample.csv, sample.file);
   if (!dataset) return { loaded: null, issues };
-  const meta = { ...defaultMeta(dataset), ...sample.columns };
+  // Units in the sample metadata come from the dataset's documentation.
+  const documented = Object.fromEntries(
+    Object.entries(sample.columns).map(([k, v]) => [k, { ...v, unitSource: v.unit ? ('documented' as const) : ('none' as const) }]),
+  );
+  const meta = { ...defaultMeta(dataset), ...documented };
   return {
     loaded: {
       dataset,

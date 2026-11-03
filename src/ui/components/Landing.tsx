@@ -8,8 +8,11 @@ import { useElementWidth } from '../lib/hooks';
 import { Chart } from './Chart';
 import { KindIcon, Logo } from './Icons';
 import { ProportionGauge } from './ProportionGauge';
+import { ThemeSelect } from './ThemeSelect';
+import type { ThemePreference } from '../lib/appearance';
 
 interface Props {
+  theme: { preference: ThemePreference; onChange: (p: ThemePreference) => void };
   onSample: (id: string) => void;
   onFile: (file: File) => void;
   issues: DataIssue[];
@@ -68,7 +71,7 @@ function Specimen() {
   );
 }
 
-export function Landing({ onSample, onFile, issues, busy }: Props) {
+export function Landing({ onSample, onFile, issues, busy, theme }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [drag, setDrag] = useState(false);
   const errors = issues.filter((i) => i.level === 'error');
@@ -203,9 +206,10 @@ export function Landing({ onSample, onFile, issues, busy }: Props) {
       </main>
 
       <footer className="site-footer">
-        <p>
-          PlotProof is open source under the MIT license. It was built with AI assistance; its statistics are tested against SciPy.
-        </p>
+        <div className="footer-inner">
+          <p>PlotProof is open source under the MIT license. It was built with AI assistance; its statistics are tested against SciPy.</p>
+          <ThemeSelect value={theme.preference} onChange={theme.onChange} />
+        </div>
       </footer>
     </div>
   );

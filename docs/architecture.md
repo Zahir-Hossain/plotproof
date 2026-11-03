@@ -14,14 +14,15 @@ src/
     stats/         descriptive statistics, t distribution, intervals, robust scores
     report.ts      audit report as JSON and Markdown
     restore.ts     validates a JSON report and rebuilds its decisions
+    units.ts       unit registry, exact conversions, column name hints
     spec.ts        the chart specification and its labels
     format.ts      number and date formatting for findings
   app/samples.ts   example datasets and their provenance
   ui/              React interface
     components/    Landing, Workspace, Chart, FindingsPanel, DecisionBar, Ledger, ...
-    lib/           file loading and hashing, exporters, hooks
+    lib/           file loading and hashing, exporters, hooks, appearance (theme and print)
     styles/        tokens.css and app.css
-    theme.ts       the same tokens for chart SVG
+    theme.ts       light and dark palettes for chart SVG
 data/samples/      CSV files used as examples
 scripts/           sample generator, SciPy reference generator
 tests/core/        unit, property and golden tests (Vitest)

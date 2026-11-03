@@ -57,7 +57,9 @@ The "as specified" charts in the examples were constructed for demonstration. Th
 - An audit report in Markdown (for people) and JSON (for tools), recording every decision, names and units, the rows used, every finding with its arithmetic, what was not evaluated, and the SHA-256 of the data file
 - **Apply a saved report**: load the same CSV, open the JSON report, and every decision comes back. If the file's hash differs from the one in the report, PlotProof says so.
 
-Names and units for the plotted columns can be edited (Names and units, Edit); they flow into the charts, the findings and the exports.
+Names and units for the plotted columns can be edited (Names and units, Edit); they flow into the charts, the findings and the exports. **Declaring a unit and converting values are separate actions.** The unit of the numbers in the file is a label, and changing a stated unit makes PlotProof ask whether you meant to convert. "Show values in" converts every value and the axis limits by an exact factor (mass, length, time, volume; not temperature) and records the conversion. If a column name such as `rt_ms` contradicts the stated unit, a finding says so.
+
+PlotProof follows the system's light or dark setting (or your choice), prints cleanly with every finding expanded, and always exports in the light palette.
 
 ![An exported comparison: reaction time bars from 350 ms beside the same chart with every observation shown](docs/screenshots/export-comparison.png)
 
@@ -71,10 +73,10 @@ Last local run (3 November 2026, Linux, Node 22, SciPy 1.18.1, NumPy 2.5.3, Play
 |---|---|
 | Type check (app, and the analysis core compiled with no DOM) | passed |
 | Lint (ESLint, typescript-eslint, react-hooks) | passed |
-| Unit, property, reference, golden, false alarm and scale tests (Vitest) | 86 of 86 passed |
-| Browser workflows with axe accessibility scan (Playwright, Chromium) | 9 of 9 passed |
+| Unit, property, reference, golden, false alarm, scale and units tests (Vitest) | 99 of 99 passed |
+| Browser workflows with axe accessibility scans in light and dark (Playwright, Chromium) | 11 of 11 passed |
 
-CI on GitHub runs the same suites, with the browser tests in Chromium, Firefox and WebKit (Safari's engine). On commit d2c25d4 all 86 unit tests and all 27 browser tests (9 per engine) passed.
+CI on GitHub runs the same suites, with the browser tests in Chromium, Firefox and WebKit (Safari's engine); docs/state.md records the latest result.
 
 What the tests cover is listed in [docs/methodology.md](docs/methodology.md#validation). What they do not cover yet: Safari on a Mac (WebKit on Linux is close but not identical), screen reader testing by a person, and real users.
 

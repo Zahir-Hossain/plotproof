@@ -1,12 +1,15 @@
 import { formatPrecise, formatRatio, formatValue, withUnit } from '../format';
 import type { ChartModel, ChartSpec, Dataset, Finding, FindingKind, NotEvaluated, VariableMeta } from '../types';
+import type { UnitResolution } from '../units';
 
 export interface CheckContext {
   dataset: Dataset;
   spec: ChartSpec;
   model: ChartModel;
-  /** Label, unit and measurement scale of the value variable. */
+  /** Label, display unit and measurement scale of the value variable. `y.unit` is the unit values are shown in. */
   y: VariableMeta;
+  /** How the file's numbers relate to what is shown. */
+  units: UnitResolution & { source: 'documented' | 'declared' | 'none' };
   /** Display label of the x variable. */
   xLabel: string;
 }

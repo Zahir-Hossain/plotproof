@@ -1,6 +1,10 @@
 import { useId, useState } from 'react';
 import type { ChartSpec, Dataset, Measurement, VariableMeta } from '../../core/types';
 import type { Editing } from '../state';
+import { canonicalUnit, compatibleUnits, conversionFactor, parseUnit } from '../../core/units';
+import { formatRatio, formatValue } from '../../core/format';
+
+const fmtFactor = (v: number) => formatRatio(v);
 
 interface Props {
   spec: ChartSpec;
@@ -12,6 +16,10 @@ interface Props {
   onEditing: (e: Editing) => void;
   onChange: (patch: Partial<ChartSpec>) => void;
   onMeta: (column: string, patch: Partial<VariableMeta>) => void;
+  /** Declare the unit of the numbers in the file (a label; no number changes). */
+  onRelabelUnit: (column: string, unit: string) => void;
+  /** Show values in another unit (every value and axis limit converted). */
+  onDisplayUnit: (column: string, displayUnit: string) => void;
 }
 
 function Segmented<T extends string>({
@@ -157,7 +165,9 @@ function TextField({ label, value, onCommit, width, placeholder, maxLength }: { 
 
 const KIND_WORD = { bar: 'Bars', dot: 'Dots', line: 'Line' } as const;
 
-export function DecisionBar({ spec, dataset, meta, editing, differs, onEditing, onChange, onMeta }: Props) {
+export function DecisionBar({ spec, dataset, meta, editing, differs, onEditing, onChange, onMeta, onRelabelUnit, onDisplayUnit }: Props) {
+  // A unit change waiting for the user to say whether it is a relabel or a conversion.
+  const [pendingUnit, setPendingUnit] = useState<{ column: string; from: string; to: string } | null>(null);
   // On phones the controls fold behind a one line summary; on wider screens they are always shown.
   const [open, setOpen] = useState(false);
   const [labelsOpen, setLabelsOpen] = useState(false);
@@ -167,10 +177,16 @@ export function DecisionBar({ spec, dataset, meta, editing, differs, onEditing, 
   const isLine = spec.kind === 'line';
   const yMeta = meta[spec.y];
   const xMeta = meta[spec.x];
+  const displayOptions = yMeta ? compatibleUnits(yMeta.unit) : [];
+  const displayUnit = yMeta?.displayUnit ?? (parseUnit(yMeta?.unit ?? '')?.symbol ?? '');
+  const pendingFactor = pendingUnit ? conversionFactor(pendingUnit.from, pendingUnit.to) : null;
+  // A real value from the file, to make the effect of a relabel concrete.
+  const yColumn = dataset.columns.find((c) => c.name === spec.y);
+  const exampleValue = yColumn?.values.find((v): v is number => typeof v === 'number' && Number.isFinite(v));
   const summary = [
     editing === 'alternative' ? 'Editing the alternative' : 'Editing as specified',
     `${KIND_WORD[spec.kind]}, ${spec.aggregate} of ${yMeta?.label ?? spec.y} by ${xMeta?.label ?? spec.x}`,
-    spec.yMin !== null ? `axis from ${spec.yMin}` : null,
+    spec.yMin !== null ? `axis from ${spec.yMin}${yMeta?.displayUnit ?? yMeta?.unit ? ` ${yMeta?.displayUnit ?? yMeta?.unit}` : ''}` : null,
     spec.yScale === 'log' ? 'log scale' : null,
   ]
     .filter(Boolean)
@@ -334,10 +350,81 @@ export function DecisionBar({ spec, dataset, meta, editing, differs, onEditing, 
       </div>
       {labelsOpen && (
         <div className="decisions-group decisions-labels" role="group" aria-label="Names and units, used in charts, findings and reports">
-          <TextField key={`yl-${spec.y}-${yMeta?.label}`} label={`Name for ${spec.y}`} value={yMeta?.label ?? spec.y} maxLength={120} width={180} onCommit={(v) => onMeta(spec.y, { label: v || spec.y })} />
-          <TextField key={`yu-${spec.y}-${yMeta?.unit}`} label="Unit" value={yMeta?.unit ?? ''} placeholder="none" maxLength={40} width={90} onCommit={(v) => onMeta(spec.y, { unit: v })} />
-          <TextField key={`xl-${spec.x}-${xMeta?.label}`} label={`Name for ${spec.x}`} value={xMeta?.label ?? spec.x} maxLength={120} width={180} onCommit={(v) => onMeta(spec.x, { label: v || spec.x })} />
-          <p className="decisions-hint">Names and units apply to both charts, the findings and exports.</p>
+          <TextField key={`yl-${spec.y}-${yMeta?.label}`} label={`Name for ${spec.y}`} value={yMeta?.label ?? spec.y} maxLength={120} width={170} onCommit={(v) => onMeta(spec.y, { label: v || spec.y })} />
+          <TextField
+            key={`yu-${spec.y}-${yMeta?.unit}-${pendingUnit ? 'p' : ''}`}
+            label="Unit of the numbers in the file"
+            value={yMeta?.unit ?? ''}
+            placeholder="not stated"
+            maxLength={40}
+            width={110}
+            onCommit={(v) => {
+              const from = yMeta?.unit ?? '';
+              if (canonicalUnit(v) === canonicalUnit(from)) return;
+              // Stating a unit for the first time is a declaration. Changing a stated
+              // unit is ambiguous (relabel or convert?), so ask instead of guessing.
+              if (!from) onRelabelUnit(spec.y, v);
+              else setPendingUnit({ column: spec.y, from, to: v });
+            }}
+          />
+          {displayOptions.length > 0 && (
+            <Select
+              label="Show values in"
+              value={displayUnit}
+              onChange={(u) => onDisplayUnit(spec.y, u)}
+              options={displayOptions.map((u) => ({ value: u.symbol, label: u.symbol === yMeta!.unit ? `${u.symbol} (as in the file)` : `${u.symbol} (convert)` }))}
+            />
+          )}
+          <TextField key={`xl-${spec.x}-${xMeta?.label}`} label={`Name for ${spec.x}`} value={xMeta?.label ?? spec.x} maxLength={120} width={170} onCommit={(v) => onMeta(spec.x, { label: v || spec.x })} />
+          <p className="decisions-hint">
+            The unit of the numbers in the file is a label: changing it changes no number. To change the numbers, use Show values in, which
+            converts every value and the axis limits.
+          </p>
+          {pendingUnit && (
+            <div className="unit-confirm" role="alertdialog" aria-labelledby="unit-confirm-title" aria-describedby="unit-confirm-body">
+              <p id="unit-confirm-title">
+                <strong>
+                  Change the label from {pendingUnit.from} to {pendingUnit.to}?
+                </strong>
+              </p>
+              <p id="unit-confirm-body">
+                No number will change
+                {exampleValue !== undefined
+                  ? `: the file's first value, ${formatValue(exampleValue)} ${pendingUnit.from}, would be read as ${formatValue(exampleValue)} ${pendingUnit.to}.`
+                  : '.'}
+                {pendingFactor !== null
+                  ? ` If the file really is in ${pendingUnit.from}, that misstates every value ${pendingFactor >= 1 ? `${fmtFactor(pendingFactor)} times too small` : `${fmtFactor(1 / pendingFactor)} times too large`}.`
+                  : ''}
+              </p>
+              <div className="unit-confirm-actions">
+                {pendingFactor !== null && (
+                  <button
+                    type="button"
+                    className="button primary small"
+                    onClick={() => {
+                      onDisplayUnit(pendingUnit.column, canonicalUnit(pendingUnit.to));
+                      setPendingUnit(null);
+                    }}
+                  >
+                    Convert the values to {canonicalUnit(pendingUnit.to)}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="button small"
+                  onClick={() => {
+                    onRelabelUnit(pendingUnit.column, pendingUnit.to);
+                    setPendingUnit(null);
+                  }}
+                >
+                  The file is in {pendingUnit.to}: change the label only
+                </button>
+                <button type="button" className="button small" onClick={() => setPendingUnit(null)}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
       </div>

@@ -1,8 +1,9 @@
 import type { FindingKind } from '../../core/types';
-import { theme } from '../theme';
+import { usePalette } from '../theme';
 
 /** Status marks. Always shown next to a word, never alone. */
 export function KindIcon({ kind, size = 16 }: { kind: FindingKind | 'unevaluated'; size?: number }) {
+  const theme = usePalette();
   const s = size;
   switch (kind) {
     case 'discrepancy':
@@ -10,7 +11,7 @@ export function KindIcon({ kind, size = 16 }: { kind: FindingKind | 'unevaluated
       return (
         <svg width={s} height={s} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
           <rect x="0.5" y="0.5" width="15" height="15" rx="3.5" fill={theme.oxblood} />
-          <path d="M4 6.2h8M4 9.8h8M10.2 3.6 5.8 12.4" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" />
+          <path d="M4 6.2h8M4 9.8h8M10.2 3.6 5.8 12.4" stroke={theme.onStatus} strokeWidth="1.6" strokeLinecap="round" />
         </svg>
       );
     case 'consider':
@@ -57,6 +58,7 @@ export const KIND_WORD: Record<FindingKind | 'unevaluated', string> = {
  * measuring bracket. Drawn, then checked.
  */
 export function Logo({ size = 22 }: { size?: number }) {
+  const theme = usePalette();
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
       <rect x="2.5" y="10" width="5" height="11" rx="1.2" fill={theme.data} />

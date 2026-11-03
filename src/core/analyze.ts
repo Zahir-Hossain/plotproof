@@ -1,4 +1,6 @@
-import { buildModel } from './model';
+import { SpecError, buildModel } from './model';
+import { resolveUnits } from './units';
+import { checkUnits } from './checks/units';
 import { KIND_ORDER, type CheckContext, type CheckOutput } from './checks/context';
 import {
   checkBarProportion,
@@ -25,6 +27,7 @@ export const CHECKS: ((ctx: CheckContext) => CheckOutput)[] = [
   checkOutliers,
   checkMeanMedian,
   checkUncertainty,
+  checkUnits,
 ];
 
 /** Things this version never evaluates, listed so the audit's scope is explicit. */
@@ -58,8 +61,13 @@ export interface AnalyzeOptions {
 
 /** Build the chart model for a spec and run every check on it. */
 export function analyze(dataset: Dataset, spec: ChartSpec, options: AnalyzeOptions): Analysis {
-  const model = buildModel(dataset, spec);
-  const ctx: CheckContext = { dataset, spec, model, y: options.y, xLabel: options.xLabel };
+  const units = resolveUnits(options.y.unit, options.y.displayUnit);
+  if (typeof units === 'string') throw new SpecError(units);
+  const model = buildModel(dataset, spec, units.factor);
+  // Findings speak in the unit the values are shown in.
+  const y = { ...options.y, unit: units.displayUnit };
+  const source = options.y.unitSource ?? (options.y.unit ? 'declared' : 'none');
+  const ctx: CheckContext = { dataset, spec, model, y, xLabel: options.xLabel, units: { ...units, source } };
   const outputs = CHECKS.map((check) => check(ctx));
   const findings = outputs
     .flatMap((o) => o.findings)

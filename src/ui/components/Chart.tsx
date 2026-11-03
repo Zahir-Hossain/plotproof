@@ -6,7 +6,7 @@ import { ticksFor } from '../../core/model';
 import { formatValue } from '../../core/format';
 import { maxOf, minOf } from '../../core/stats/descriptive';
 import type { ChartModel, Mark } from '../../core/types';
-import { theme } from '../theme';
+import { usePalette } from '../theme';
 import { useAnimatedPair, usePrefersReducedMotion } from '../lib/hooks';
 
 export interface ChartMeta {
@@ -76,6 +76,7 @@ function describeMark(m: Mark, model: ChartModel, unit: string): string[] {
 }
 
 export function Chart({ model, meta, width, height, highlight, annotations, label, idPrefix, svgRef }: ChartProps) {
+  const theme = usePalette();
   const reduced = usePrefersReducedMotion();
   const spec = model.spec;
   const isLog = spec.yScale === 'log';

@@ -70,8 +70,13 @@ export interface ChartSpec {
 /** Context about the plotted variable that the data alone cannot supply. */
 export interface VariableMeta {
   label: string;
+  /** Unit of the numbers as they are in the file. '' when not stated. Changing it never changes a number. */
   unit: string;
   measurement: Measurement;
+  /** Unit to show values in, reached by exact conversion from `unit`. Absent means the file unit. */
+  displayUnit?: string;
+  /** Where `unit` came from: the dataset's documentation, the user, or nowhere yet. */
+  unitSource?: 'documented' | 'declared' | 'none';
 }
 
 export interface Observation {

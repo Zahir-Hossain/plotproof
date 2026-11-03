@@ -1,4 +1,5 @@
 import { DEFAULT_SPEC, SPEC_KEYS } from './spec';
+import { canonicalUnit, resolveUnits } from './units';
 import type { ChartSpec, Dataset, Measurement, VariableMeta } from './types';
 
 export interface RestoredState {
@@ -88,7 +89,12 @@ function readSpec(raw: unknown, dataset: Dataset, which: string): ChartSpec | st
  * still applied, with a warning, because the decisions may be what the user
  * wants to reuse.
  */
-export function restoreFromReport(json: unknown, dataset: Dataset, sha256: string): RestoreResult {
+export function restoreFromReport(
+  json: unknown,
+  dataset: Dataset,
+  sha256: string,
+  current: Record<string, VariableMeta> = {},
+): RestoreResult {
   if (!isRecord(json) || json.schema !== 'plotproof-audit/1') {
     return { ok: false, error: 'This is not a PlotProof audit report (JSON). Export one with Export, Audit report (JSON).' };
   }
@@ -102,15 +108,46 @@ export function restoreFromReport(json: unknown, dataset: Dataset, sha256: strin
 
   const variable = isRecord(json.variable) ? json.variable : {};
   const measurement = MEASUREMENTS.includes(variable.measurement as Measurement) ? (variable.measurement as Measurement) : 'unknown';
+  const warnings: string[] = [];
+
+  // Units: a report can carry a different unit label than the one this file
+  // has. Applying it blindly would relabel numbers without converting them.
+  const reportUnit = typeof variable.unit === 'string' ? variable.unit.trim().slice(0, 40) : '';
+  const reportDisplay = typeof variable.displayUnit === 'string' ? variable.displayUnit.trim().slice(0, 40) : '';
+  const now = current[spec.y];
+  let fileUnit = reportUnit;
+  let unitSource: VariableMeta['unitSource'] = reportUnit ? 'declared' : 'none';
+  if (now && now.unit && canonicalUnit(now.unit) !== canonicalUnit(reportUnit)) {
+    if (now.unitSource === 'documented') {
+      fileUnit = now.unit;
+      unitSource = 'documented';
+      warnings.push(
+        reportUnit
+          ? `The report says the numbers in the file are in ${reportUnit}, but this dataset is documented in ${now.unit}. ${now.unit} was kept; no number was relabelled.`
+          : `The report states no unit; this dataset is documented in ${now.unit}, which was kept.`,
+      );
+    } else {
+      warnings.push(
+        `The unit of the numbers in the file was changed from ${now.unit} to ${reportUnit || 'not stated'} to match the report. This is a label only: no value was converted.`,
+      );
+    }
+  } else if (now && now.unit) {
+    unitSource = now.unitSource ?? unitSource;
+  }
+  const resolved = resolveUnits(fileUnit, reportDisplay || undefined);
+  if (typeof resolved === 'string') {
+    return { ok: false, error: `The report shows values in ${reportDisplay}, which cannot be reached from ${fileUnit || 'an unstated unit'}. Its axis limits would be in the wrong unit, so it was not applied.` };
+  }
   const y: VariableMeta = {
     label: typeof variable.label === 'string' && variable.label.trim() ? variable.label.slice(0, 120) : spec.y,
-    unit: typeof variable.unit === 'string' ? variable.unit.slice(0, 40) : '',
+    unit: fileUnit,
     measurement,
+    unitSource,
+    ...(resolved.factor !== 1 ? { displayUnit: resolved.displayUnit } : {}),
   };
   const xLabel = typeof variable.xLabel === 'string' && variable.xLabel.trim() ? variable.xLabel.slice(0, 120) : spec.x;
   const alternativeLabel = typeof alternative.label === 'string' && alternative.label.trim() ? alternative.label.slice(0, 160) : 'Alternative from report';
 
-  const warnings: string[] = [];
   const dataInfo = isRecord(json.dataset) ? json.dataset : {};
   if (typeof dataInfo.sha256 === 'string' && dataInfo.sha256 !== sha256) {
     warnings.push(

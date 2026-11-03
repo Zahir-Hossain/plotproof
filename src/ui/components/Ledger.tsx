@@ -1,5 +1,6 @@
 import { DECISION_LABEL, describeDecision, diffSpecs } from '../../core/spec';
-import type { Analysis, ChartSpec, DataIssue } from '../../core/types';
+import type { Analysis, ChartSpec, DataIssue, VariableMeta } from '../../core/types';
+import { conversionFactor, describeFactor } from '../../core/units';
 
 interface Props {
   spec: ChartSpec;
@@ -8,7 +9,16 @@ interface Props {
   altAnalysis: Analysis | null;
   xLabel: string;
   yLabel: string;
+  yMeta: VariableMeta | undefined;
   issues: DataIssue[];
+}
+
+function unitsText(m: VariableMeta | undefined): string {
+  if (!m || !m.unit) return 'Not stated. Values are shown without a unit.';
+  const source = m.unitSource === 'documented' ? "from the dataset's documentation" : 'stated by you';
+  const factor = m.displayUnit ? conversionFactor(m.unit, m.displayUnit) : null;
+  if (factor !== null && factor !== 1) return `Numbers in the file are in ${m.unit} (${source}); shown in ${m.displayUnit}, every value ${describeFactor(factor)}.`;
+  return `Numbers in the file are in ${m.unit} (${source}); shown as they are.`;
 }
 
 function rowsText(a: Analysis, xLabel: string): string {
@@ -22,7 +32,7 @@ function rowsText(a: Analysis, xLabel: string): string {
 }
 
 /** Exactly what differs between the two charts, plus how the rows were used. */
-export function Ledger({ spec, alt, analysis, altAnalysis, xLabel, issues }: Props) {
+export function Ledger({ spec, alt, analysis, altAnalysis, xLabel, yMeta, issues }: Props) {
   const keys = diffSpecs(spec, alt);
   return (
     <section className="ledger" aria-labelledby="ledger-heading">
@@ -50,6 +60,10 @@ export function Ledger({ spec, alt, analysis, altAnalysis, xLabel, issues }: Pro
         </table>
       )}
       <dl className="ledger-rows">
+        <div>
+          <dt>Unit</dt>
+          <dd>{unitsText(yMeta)}</dd>
+        </div>
         <div>
           <dt>Rows used, as specified</dt>
           <dd>{rowsText(analysis, xLabel)}</dd>

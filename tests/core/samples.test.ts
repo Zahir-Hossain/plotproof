@@ -139,7 +139,7 @@ describe('restore from a report', () => {
     expect(r.state.spec).toEqual(s.spec);
     expect(r.state.alternative).toEqual(altSpec);
     expect(r.state.alternativeLabel).toBe('Dots with intervals');
-    expect(r.state.y).toEqual(y);
+    expect(r.state.y).toEqual({ ...y, unitSource: 'declared' });
     expect(r.state.warnings.some((w) => w.includes('different file'))).toBe(false);
   });
 

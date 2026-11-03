@@ -1,4 +1,5 @@
 import type { ChartSpec, DataIssue, VariableMeta } from '../core/types';
+import { conversionFactor } from '../core/units';
 import type { LoadedData } from './lib/data';
 
 export type Editing = 'specified' | 'alternative';
@@ -47,6 +48,10 @@ export type Action =
   | { type: 'editing'; editing: Editing }
   | { type: 'annotations'; on: boolean }
   | { type: 'meta'; column: string; patch: Partial<VariableMeta> }
+  /** Declare the unit of the numbers in the file. A label: no number changes. */
+  | { type: 'unit-relabel'; column: string; unit: string }
+  /** Show values in another unit. Every value and the axis limits are converted. */
+  | { type: 'unit-display'; column: string; displayUnit: string }
   | {
       type: 'restore';
       spec: ChartSpec;
@@ -58,6 +63,25 @@ export type Action =
     }
   | { type: 'notices'; notices: DataIssue[] }
   | { type: 'home' };
+
+/** Round a converted axis limit so that 3500 × 0.001 reads 3.5, not 3.5000000000000004. */
+function tidy(v: number): number {
+  return Number(v.toPrecision(12));
+}
+
+function scaleLimits<T extends Partial<ChartSpec>>(spec: T, column: string, ratio: number): T {
+  if (ratio === 1 || spec.y !== column) return spec;
+  const out = { ...spec };
+  if (typeof out.yMin === 'number') out.yMin = tidy(out.yMin * ratio);
+  if (typeof out.yMax === 'number') out.yMax = tidy(out.yMax * ratio);
+  return out;
+}
+
+/** Factor from the file's numbers to how they are shown now. */
+function shownFactor(meta: VariableMeta | undefined): number {
+  if (!meta?.displayUnit) return 1;
+  return conversionFactor(meta.unit, meta.displayUnit) ?? 1;
+}
 
 /** Remove patch keys that the specified chart already has, so the ledger shows real differences only. */
 function prune(spec: ChartSpec, patch: Partial<ChartSpec>): Partial<ChartSpec> {
@@ -122,6 +146,39 @@ export function reducer(state: AppState, action: Action): AppState {
       const current = meta[action.column] ?? { label: action.column, unit: '', measurement: 'unknown' as const };
       meta[action.column] = { ...current, ...action.patch };
       return { ...state, data: { ...state.data, meta } };
+    }
+    case 'unit-relabel': {
+      if (!state.data || !state.spec) return state;
+      const meta = { ...state.data.meta };
+      const current = meta[action.column] ?? { label: action.column, unit: '', measurement: 'unknown' as const };
+      // Values return to the file's numbers, so limits set in a converted unit go back too.
+      const back = 1 / shownFactor(current);
+      const next: VariableMeta = { ...current, unit: action.unit, unitSource: action.unit ? 'declared' : 'none' };
+      delete next.displayUnit;
+      meta[action.column] = next;
+      const spec = scaleLimits(state.spec, action.column, back);
+      const altY = state.altPatch.y ?? spec.y;
+      const altPatch = altY === action.column ? scaleLimits({ ...state.altPatch, y: altY }, action.column, back) : state.altPatch;
+      if (state.altPatch.y === undefined) delete altPatch.y;
+      return { ...state, data: { ...state.data, meta }, spec, altPatch: prune(spec, altPatch) };
+    }
+    case 'unit-display': {
+      if (!state.data || !state.spec) return state;
+      const meta = { ...state.data.meta };
+      const current = meta[action.column];
+      if (!current) return state;
+      const target = conversionFactor(current.unit, action.displayUnit);
+      if (target === null) return state;
+      const ratio = target / shownFactor(current);
+      const next: VariableMeta = { ...current };
+      if (target === 1) delete next.displayUnit;
+      else next.displayUnit = action.displayUnit;
+      meta[action.column] = next;
+      const spec = scaleLimits(state.spec, action.column, ratio);
+      const altY = state.altPatch.y ?? spec.y;
+      const altPatch = altY === action.column ? scaleLimits({ ...state.altPatch, y: altY }, action.column, ratio) : { ...state.altPatch };
+      if (state.altPatch.y === undefined) delete altPatch.y;
+      return { ...state, data: { ...state.data, meta }, spec, altPatch: prune(spec, altPatch) };
     }
     case 'restore': {
       if (!state.data) return state;

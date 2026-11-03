@@ -1,5 +1,6 @@
 import { DECISION_LABEL, SPEC_KEYS, describeDecision, diffSpecs } from './spec';
 import type { Analysis, ChartSpec, DataIssue, Finding, FindingKind, NotEvaluated, VariableMeta } from './types';
+import { describeFactor, resolveUnits } from './units';
 
 export interface ReportInput {
   toolVersion: string;
@@ -44,6 +45,8 @@ export interface AuditReport {
   generatedAt: string;
   dataset: ReportInput['dataset'];
   variable: VariableMeta & { xLabel: string };
+  /** How the numbers on the charts relate to the numbers in the file. */
+  units: { file: string; display: string; factor: number; source: string };
   specified: ChartSection;
   alternative: ChartSection & { label: string };
   differences: { decision: string; specified: string; alternative: string }[];
@@ -93,12 +96,20 @@ export function buildReport(input: ReportInput): AuditReport {
     alternative: describeDecision(alternative.spec, k),
   }));
   const references = [...new Set(specified.analysis.findings.flatMap((f) => f.references))];
+  const resolved = resolveUnits(input.y.unit, input.y.displayUnit);
+  if (typeof resolved === 'string') throw new Error(resolved);
   return {
     schema: 'plotproof-audit/1',
     tool: { name: 'PlotProof', version: input.toolVersion },
     generatedAt: input.generatedAt,
     dataset: input.dataset,
     variable: { ...input.y, xLabel: input.xLabel },
+    units: {
+      file: resolved.fileUnit,
+      display: resolved.displayUnit,
+      factor: resolved.factor,
+      source: input.y.unitSource ?? (input.y.unit ? 'declared' : 'none'),
+    },
     specified: section(specified.spec, specified.analysis),
     alternative: { ...section(alternative.spec, alternative.analysis), label: alternative.label },
     differences,
@@ -142,7 +153,13 @@ export function reportToMarkdown(r: AuditReport): string {
   if (r.dataset.citation) out.push(`- Citation: ${r.dataset.citation}`);
   out.push(`- SHA-256: \`${r.dataset.sha256}\``);
   out.push(`- Rows: ${r.dataset.rows}`);
-  out.push(`- Plotted: ${r.variable.label}${r.variable.unit ? ` (${r.variable.unit})` : ''} by ${r.variable.xLabel}`);
+  out.push(`- Plotted: ${r.variable.label}${r.units.display ? ` (${r.units.display})` : ''} by ${r.variable.xLabel}`);
+  const sourceText = { documented: "from the dataset's documentation", declared: 'stated in PlotProof', none: 'not stated' }[r.units.source] ?? r.units.source;
+  out.push(
+    r.units.file
+      ? `- Unit of the numbers in the file: ${r.units.file} (${sourceText})${r.units.factor !== 1 ? `; shown in ${r.units.display}, every value ${describeFactor(r.units.factor)}` : '; shown unconverted'}`
+      : '- Unit of the numbers in the file: not stated',
+  );
   const meas = { ratio: 'zero means none', interval: 'zero is arbitrary', unknown: 'not stated' }[r.variable.measurement];
   out.push(`- Measurement scale of ${r.variable.label}: ${meas}`);
   for (const i of r.dataset.issues) out.push(`- ${i.level === 'info' ? 'Note' : 'Warning'}: ${i.message}`);
@@ -163,7 +180,7 @@ export function reportToMarkdown(r: AuditReport): string {
   );
   out.push('');
   out.push(
-    `Axis as specified: ${fmt(r.specified.axis.domain[0])} to ${fmt(r.specified.axis.domain[1])} (${r.specified.axis.scale})${r.specified.axis.barsDrawnFrom !== null ? `, bars drawn from ${fmt(r.specified.axis.barsDrawnFrom)}` : ''}.`,
+    `Axis as specified: ${fmt(r.specified.axis.domain[0])} to ${fmt(r.specified.axis.domain[1])}${r.units.display ? ` ${r.units.display}` : ''} (${r.specified.axis.scale})${r.specified.axis.barsDrawnFrom !== null ? `, bars drawn from ${fmt(r.specified.axis.barsDrawnFrom)}` : ''}.`,
   );
   out.push('');
   out.push('## Values as specified');

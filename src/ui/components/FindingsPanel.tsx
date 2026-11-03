@@ -5,6 +5,8 @@ import { ProportionGauge } from './ProportionGauge';
 
 interface Props {
   analysis: Analysis;
+  /** While printing, every finding and list is shown expanded. */
+  printing: boolean;
   focus: string | null;
   activeAlternative: string;
   onFocus: (id: string | null) => void;
@@ -115,7 +117,7 @@ function FindingItem({
   );
 }
 
-export function FindingsPanel({ analysis, focus, activeAlternative, onFocus, onAlternative }: Props) {
+export function FindingsPanel({ analysis, printing, focus, activeAlternative, onFocus, onAlternative }: Props) {
   const issues = analysis.findings.filter((f) => f.kind !== 'pass');
   const [open, setOpen] = useState<Set<string>>(() => new Set(issues[0] ? [issues[0].id] : []));
   const [showPass, setShowPass] = useState(false);
@@ -153,7 +155,7 @@ export function FindingsPanel({ analysis, focus, activeAlternative, onFocus, onA
                 <FindingItem
                   key={f.id}
                   f={f}
-                  open={open.has(f.id)}
+                  open={printing || open.has(f.id)}
                   focused={focus === f.id}
                   activeAlternative={activeAlternative}
                   onToggle={() => toggle(f.id)}
@@ -170,7 +172,7 @@ export function FindingsPanel({ analysis, focus, activeAlternative, onFocus, onA
           <KindIcon kind="pass" size={14} />
           Checked and consistent ({passes.length})
         </button>
-        {showPass && (
+        {(printing || showPass) && (
           <ul className="quiet-list">
             {passes.map((p) => (
               <li key={p.id}>{p.title}</li>
@@ -183,7 +185,7 @@ export function FindingsPanel({ analysis, focus, activeAlternative, onFocus, onA
           <KindIcon kind="unevaluated" size={14} />
           Not evaluated ({analysis.notEvaluated.length})
         </button>
-        {showNe && (
+        {(printing || showNe) && (
           <ul className="quiet-list">
             {analysis.notEvaluated.map((n) => (
               <li key={n.id}>

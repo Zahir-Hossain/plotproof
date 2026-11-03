@@ -96,7 +96,8 @@ svg:focus-visible {
 }
 
 .button.primary:hover {
-  background: #33383d;
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
 }
 
 .button.large {
@@ -449,9 +450,39 @@ span.wordmark {
   text-align: left;
 }
 
-.site-footer p {
+.footer-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
   max-width: 1240px;
   margin: 0 auto;
+}
+
+.theme-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--graphite);
+  font-size: var(--t-sm);
+}
+
+.theme-select label {
+  font-weight: 600;
+}
+
+.theme-select select {
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-control);
+  background: var(--white);
+  font-size: var(--t-sm);
+}
+
+.chart-options .theme-select {
+  margin-left: auto;
 }
 
 /* Decision bar */
@@ -481,9 +512,31 @@ span.wordmark {
   border-left: 0;
 }
 
+.unit-confirm {
+  flex-basis: 100%;
+  padding: 12px 14px;
+  border-left: 3px solid var(--ochre);
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
+  background: rgba(140, 92, 20, 0.07);
+  font-size: var(--t-sm);
+}
+
+.unit-confirm p + p {
+  margin-top: 4px;
+  max-width: 72ch;
+  color: var(--graphite);
+}
+
+.unit-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
 .decisions-hint {
   align-self: center;
-  max-width: 34ch;
+  max-width: 46ch;
   color: var(--slate);
   font-size: var(--t-xs);
 }
@@ -803,15 +856,15 @@ input[type='checkbox'] {
   max-width: 190px;
   padding: 7px 10px 8px;
   border-radius: var(--radius-control);
-  background: var(--ink);
-  color: #e9eae6;
+  background: var(--tooltip-bg);
+  color: var(--tooltip-fg);
   font-size: var(--t-xs);
   line-height: 1.35;
   pointer-events: none;
 }
 
 .tooltip strong {
-  color: var(--white);
+  color: var(--tooltip-strong);
   font-size: var(--t-base);
   font-weight: 650;
   font-variant-numeric: tabular-nums;
@@ -1118,7 +1171,8 @@ pre.how {
 
 .alt-button.is-active {
   background: var(--data);
-  color: var(--white);
+  border-color: var(--data);
+  color: var(--surface);
 }
 
 .finding-refs {
@@ -1203,7 +1257,7 @@ pre.how {
   border: 1px solid var(--hairline);
   border-radius: var(--radius-panel);
   background: var(--white);
-  box-shadow: 0 10px 30px rgba(29, 33, 37, 0.12);
+  box-shadow: var(--shadow);
   list-style: none;
 }
 
@@ -1373,6 +1427,95 @@ pre.how {
   .ledger-rows div {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
+  }
+}
+
+/* Print: the charts, the ledger and every finding, in light colours, without controls. */
+@media print {
+  @page {
+    margin: 14mm;
+  }
+
+  /* Light tokens win in print, whatever the screen theme. */
+  :root,
+  :root[data-theme] {
+    color-scheme: light;
+    --paper: #ffffff;
+    --surface: #ffffff;
+    --white: #ffffff;
+    --ink: #1d2125;
+    --graphite: #4a5057;
+    --slate: #646a71;
+    --rule: #e2e4e0;
+    --rule-strong: #c6cac4;
+    --hairline: rgba(29, 33, 37, 0.14);
+    --data: #2c5f99;
+    --data-strong: #234d7e;
+    --data-wash: rgba(44, 95, 153, 0.08);
+    --forest: #2e6a4e;
+    --ochre: #8c5c14;
+    --oxblood: #a23b32;
+  }
+
+  body {
+    background: #ffffff;
+    font-size: 10.5pt;
+  }
+
+  .topbar-actions,
+  .decisions,
+  .notices button,
+  .chart-options,
+  .finding-alts,
+  .tooltip,
+  .theme-select,
+  .landing-bar nav,
+  .hero-actions,
+  .specimen-actions,
+  .dropzone {
+    display: none !important;
+  }
+
+  .workbench {
+    display: block;
+    padding: 0;
+  }
+
+  .charts[data-two-up] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .chart-panel,
+  .ledger,
+  .findings {
+    border-color: #cccccc;
+    box-shadow: none !important;
+  }
+
+  .chart-panel,
+  .finding,
+  .ledger,
+  .specimen {
+    break-inside: avoid;
+  }
+
+  .findings {
+    position: static;
+    max-height: none;
+    margin-top: 16px;
+    overflow: visible;
+  }
+
+  .ledger-column {
+    margin-top: 16px;
+  }
+
+  .disclosure::after {
+    display: none;
+  }
+
+  pre.how {
+    white-space: pre-wrap;
   }
 }
 

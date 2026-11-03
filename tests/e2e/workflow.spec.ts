@@ -66,17 +66,43 @@ test('the drawn bars match the finding: rendered heights give the reported ratio
   await expect.poll(() => ratio('Alternative chart')).toBeCloseTo(1.372, 2);
 });
 
-test('names and units: edits reach charts and findings', async ({ page }) => {
+test('names and units: renaming flows through; a unit change is never a silent relabel', async ({ page }) => {
   await page.goto('/?example=reaction');
+  const findings = page.locator('aside.findings');
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   const name = page.getByRole('textbox', { name: 'Name for rt_ms' });
   await name.fill('Response time');
   await name.press('Enter');
   await expect(page.locator('#spec-title + p')).toHaveText('Response time by Condition');
-  const unit = page.getByRole('textbox', { name: 'Unit' });
+
+  // Changing a stated unit asks whether to relabel or convert, and changes nothing until answered.
+  const unit = page.getByRole('textbox', { name: 'Unit of the numbers in the file' });
   await unit.fill('s');
   await unit.press('Enter');
-  await expect(page.locator('aside.findings')).toContainText('Bars start at 350 s, not zero');
+  const confirm = page.getByRole('alertdialog');
+  await expect(confirm).toContainText("No number will change: the file's first value, 331 ms, would be read as 331 s.");
+  await expect(confirm).toContainText('1,000 times too large');
+  await expect(findings).toContainText('Bars start at 350 ms, not zero');
+
+  // Converting changes the numbers and the axis limit together.
+  await confirm.getByRole('button', { name: 'Convert the values to s' }).click();
+  await expect(findings).toContainText('Bars start at 0.35 s, not zero');
+  await expect(findings).toContainText('Lie factor = (2.46 − 1) / (1.21 − 1) = 6.9');
+  await expect(page.getByRole('textbox', { name: 'Axis from' })).toHaveValue('0.35');
+  await expect(page.locator('.ledger')).toContainText('shown in s, every value × 0.001');
+  await expect(findings).toContainText('Values are shown in s, converted from ms in the file');
+
+  // Converting back restores the original numbers.
+  await page.getByLabel('Show values in').selectOption('ms');
+  await expect(findings).toContainText('Bars start at 350 ms, not zero');
+  await expect(page.getByRole('textbox', { name: 'Axis from' })).toHaveValue('350');
+
+  // A relabel is possible, but only explicitly, and the column name then contradicts it.
+  await unit.fill('s');
+  await unit.press('Enter');
+  await page.getByRole('alertdialog').getByRole('button', { name: 'The file is in s: change the label only' }).click();
+  await expect(findings).toContainText('Bars start at 350 s, not zero');
+  await expect(findings).toContainText('The column name suggests ms, but the file\'s unit is given as s');
 });
 
 test('reproducibility: a saved report restores every decision', async ({ page }) => {
@@ -155,6 +181,39 @@ test('upload: a valid file loads and its problems are reported; an invalid file 
   await page.getByRole('button', { name: 'Change data' }).click();
   await page.locator('input[type=file]').setInputFiles({ name: 'notes.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b\nx,y\nz,w\n') });
   await expect(page.getByRole('alert')).toContainText('No column contains numbers');
+});
+
+test('dark theme: chosen palette on screen, light palette in exports, and accessible', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/?example=penguins');
+  const bar = page.getByRole('group', { name: /Chart as specified/ }).locator('path[data-emphasis]').first();
+  await expect(bar).toHaveAttribute('fill', '#5F93CF');
+  const violations = await axe(page);
+  expect(violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')).toEqual([]);
+
+  await page.getByRole('button', { name: 'Export' }).click();
+  const [download] = await Promise.all([page.waitForEvent('download'), page.locator('[data-export="svg-specified"]').click()]);
+  const svg = readFileSync((await download.path())!, 'utf8');
+  expect(svg).toContain('fill="#2C5F99"');
+  expect(svg).not.toContain('#5F93CF');
+
+  // An explicit choice overrides the system setting.
+  await page.getByLabel('Theme').selectOption('light');
+  await expect(bar).toHaveAttribute('fill', '#2C5F99');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+});
+
+test('print: light colours, every finding expanded, no controls', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/?example=penguins');
+  await page.emulateMedia({ media: 'print', colorScheme: 'dark' });
+  await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(page.locator('.finding-body')).toHaveCount(3);
+  await expect(page.locator('.decisions')).toBeHidden();
+  await expect(page.locator('.quiet-list').first()).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  await expect(page.locator('.finding-body')).toHaveCount(1);
 });
 
 test('mobile: no horizontal overflow, and the decisions fold away', async ({ browser }) => {

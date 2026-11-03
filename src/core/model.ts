@@ -297,7 +297,13 @@ export function ticksFor(spec: ChartSpec, domain: [number, number]): number[] {
  * intervals, axis range and geometry that will be drawn. Every check runs on
  * this model, so findings describe the chart as actually rendered.
  */
-export function buildModel(dataset: Dataset, spec: ChartSpec): ChartModel {
+/**
+ * `factor` converts the file's numbers into the display unit (1 when no
+ * conversion is requested). It is applied to every value before anything else,
+ * so summaries, intervals, flags and the axis are all in the display unit.
+ */
+export function buildModel(dataset: Dataset, spec: ChartSpec, factor = 1): ChartModel {
+  if (!(factor > 0) || !Number.isFinite(factor)) throw new SpecError('A unit conversion factor must be a positive number.');
   const xCol = column(dataset, spec.x);
   const yCol = column(dataset, spec.y);
   if (yCol.type !== 'number') throw new SpecError(`"${spec.y}" does not contain numbers, so it cannot go on the value axis.`);
@@ -332,7 +338,7 @@ export function buildModel(dataset: Dataset, spec: ChartSpec): ChartModel {
       g = { x, firstRow: r, observations: [] };
       groups.set(key, g);
     }
-    g.observations.push({ row: r, y, score: 0, flagged: false });
+    g.observations.push({ row: r, y: factor === 1 ? y : y * factor, score: 0, flagged: false });
   }
 
   const isLine = spec.kind === 'line';

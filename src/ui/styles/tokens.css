@@ -23,6 +23,11 @@
   --ochre: #8c5c14;
   --oxblood: #a23b32;
   --hover: rgba(29, 33, 37, 0.035);
+  --primary-hover: #33383d;
+  --tooltip-bg: #1d2125;
+  --tooltip-fg: #e9eae6;
+  --tooltip-strong: #ffffff;
+  --shadow: 0 10px 30px rgba(29, 33, 37, 0.12);
 
   --font: 'Atkinson Hyperlegible Next Variable', 'Atkinson Hyperlegible Next', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --mono: 'Atkinson Hyperlegible Mono Variable', 'Atkinson Hyperlegible Mono', ui-monospace, 'SF Mono', Menlo, monospace;
@@ -39,4 +44,62 @@
   --radius-panel: 6px;
   --radius-control: 4px;
   --gutter: 20px;
+}
+
+/*
+ * Dark theme. Selected for its surface, not inverted: each value was checked
+ * against #1c2024 (marks: lightness band, chroma, colour vision separation,
+ * 3:1; text: 4.5:1). Applies when the system asks for dark and the viewer has
+ * not chosen light, or when the viewer chooses dark. Print is always light.
+ */
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme='light'])) {
+    color-scheme: dark;
+    --paper: #15181b;
+    --surface: #1c2024;
+    --white: #23282d;
+    --ink: #e7e8e4;
+    --graphite: #b4b9b6;
+    --slate: #959ca3;
+    --rule: #2b3035;
+    --rule-strong: #454c53;
+    --hairline: rgba(255, 255, 255, 0.1);
+    --data: #5f93cf;
+    --data-strong: #8ab4e3;
+    --data-wash: rgba(95, 147, 207, 0.14);
+    --forest: #6bb290;
+    --ochre: #b98a3c;
+    --oxblood: #e27a6e;
+    --hover: rgba(255, 255, 255, 0.045);
+    --primary-hover: #ffffff;
+    --tooltip-bg: #e7e8e4;
+    --tooltip-fg: #2b3035;
+    --tooltip-strong: #15181b;
+    --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  }
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --paper: #15181b;
+  --surface: #1c2024;
+  --white: #23282d;
+  --ink: #e7e8e4;
+  --graphite: #b4b9b6;
+  --slate: #959ca3;
+  --rule: #2b3035;
+  --rule-strong: #454c53;
+  --hairline: rgba(255, 255, 255, 0.1);
+  --data: #5f93cf;
+  --data-strong: #8ab4e3;
+  --data-wash: rgba(95, 147, 207, 0.14);
+  --forest: #6bb290;
+  --ochre: #b98a3c;
+  --oxblood: #e27a6e;
+  --hover: rgba(255, 255, 255, 0.045);
+  --primary-hover: #ffffff;
+  --tooltip-bg: #e7e8e4;
+  --tooltip-fg: #2b3035;
+  --tooltip-strong: #15181b;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
 }

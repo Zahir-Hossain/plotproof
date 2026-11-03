@@ -4,20 +4,24 @@ PlotProof should feel like a calm instrument: quiet surfaces, precise type, one 
 
 ## Tokens
 
-| Token | Value | Use |
-|---|---|---|
-| paper | `#F3F4F1` | page background (cool off white) |
-| surface | `#FBFBF9` | panels and chart surface |
-| ink | `#1D2125` | primary text, selected controls |
-| graphite | `#4A5057` | secondary text, interval lines |
-| slate | `#646A71` | muted text, axis ticks (4.9:1 on paper) |
-| rule | `#E2E4E0` | gridlines, separators |
-| data | `#2C5F99` | every data mark, focus ring |
-| forest | `#2E6A4E` | Consistent |
-| ochre | `#8C5C14` | Consider, flagged observations |
-| oxblood | `#A23B32` | Discrepancy, values the axis cannot show |
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| paper | `#F3F4F1` | `#15181B` | page background |
+| surface | `#FBFBF9` | `#1C2024` | panels and chart surface |
+| ink | `#1D2125` | `#E7E8E4` | primary text, selected controls |
+| graphite | `#4A5057` | `#B4B9B6` | secondary text, interval lines |
+| slate | `#646A71` | `#959CA3` | muted text, axis ticks |
+| rule | `#E2E4E0` | `#2B3035` | gridlines, separators |
+| data | `#2C5F99` | `#5F93CF` | every data mark, focus ring |
+| forest | `#2E6A4E` | `#6BB290` | Consistent |
+| ochre | `#8C5C14` | `#B98A3C` | Consider, flagged observations |
+| oxblood | `#A23B32` | `#E27A6E` | Discrepancy, values the axis cannot show |
 
-The data blue and ochre were checked with a palette validator (lightness band, chroma floor, colour vision deficiency separation, contrast on the chart surface). Text colours were checked for WCAG contrast; the axe scan in the browser tests enforces it. Status colours always appear with an icon and a word, never alone.
+The dark column was selected for the dark surface, not produced by inverting the light one. In both themes the data blue and ochre were checked with a palette validator (lightness band for the surface, chroma floor, colour vision deficiency separation of about ΔE 20, at least 3:1 contrast as marks), and every text colour meets WCAG AA (4.5:1) on its surface. The axe scan in the browser tests runs in both themes. Status colours always appear with an icon and a word, never alone.
+
+**Theme selection.** By default PlotProof follows the system setting; the viewer can choose Light or Dark (remembered in the browser when storage is available). Exports always use the light palette, because they go into papers, slides and print. Printing always uses light colours.
+
+**Print.** The print stylesheet removes controls, keeps both charts side by side, expands every finding and the Checked and Not evaluated lists, and avoids breaking a chart or finding across pages.
 
 ## Type
 
@@ -39,4 +43,4 @@ Every chart is focusable and readable with the arrow keys, with values announced
 
 ## Not yet done
 
-A deliberately designed dark theme and print styles for the audit report. (The decision bar now folds behind a summary on phones.)
+A review of the design by people other than its makers, and testing in Safari on a Mac.

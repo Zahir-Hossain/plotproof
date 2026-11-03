@@ -15,6 +15,8 @@ import { ExportMenu, type ExportItem } from './ExportMenu';
 import { FindingsPanel } from './FindingsPanel';
 import { KindIcon, Logo } from './Icons';
 import { Ledger } from './Ledger';
+import { ThemeSelect } from './ThemeSelect';
+import type { ThemePreference } from '../lib/appearance';
 
 type Result = { analysis: Analysis; error: null } | { analysis: null; error: string };
 
@@ -54,7 +56,17 @@ function Counts({ analysis }: { analysis: Analysis }) {
   );
 }
 
-export function Workspace({ state, dispatch }: { state: AppState; dispatch: Dispatch<Action> }) {
+export function Workspace({
+  state,
+  dispatch,
+  theme,
+  printing,
+}: {
+  state: AppState;
+  dispatch: Dispatch<Action>;
+  theme: { preference: ThemePreference; onChange: (p: ThemePreference) => void };
+  printing: boolean;
+}) {
   const data = state.data!;
   const spec = state.spec!;
   const alt: ChartSpec = useMemo(() => ({ ...spec, ...state.altPatch }), [spec, state.altPatch]);
@@ -78,7 +90,7 @@ export function Workspace({ state, dispatch }: { state: AppState; dispatch: Disp
       dispatch({ type: 'notices', notices: [{ level: 'error', code: 'report', message: `"${file.name}" is not valid JSON.` }] });
       return;
     }
-    const result = restoreFromReport(json, data.dataset, data.sha256);
+    const result = restoreFromReport(json, data.dataset, data.sha256, data.meta);
     if (!result.ok) {
       dispatch({ type: 'notices', notices: [{ level: 'error', code: 'report', message: result.error }] });
       return;
@@ -115,7 +127,7 @@ export function Workspace({ state, dispatch }: { state: AppState; dispatch: Disp
   const chartH = twoUp ? 360 : 300;
   const metaFor = (s: ChartSpec): ChartMeta => ({
     yLabel: data.meta[s.y]?.label ?? s.y,
-    yUnit: data.meta[s.y]?.unit ?? '',
+    yUnit: data.meta[s.y]?.displayUnit ?? data.meta[s.y]?.unit ?? '',
     xLabel: data.meta[s.x]?.label ?? s.x,
   });
   const yLabel = metaFor(spec).yLabel;
@@ -263,6 +275,8 @@ export function Workspace({ state, dispatch }: { state: AppState; dispatch: Disp
         onEditing={(editing) => dispatch({ type: 'editing', editing })}
         onChange={(patch) => dispatch({ type: 'edit', patch })}
         onMeta={(column, patch) => dispatch({ type: 'meta', column, patch })}
+        onRelabelUnit={(column, unit) => dispatch({ type: 'unit-relabel', column, unit })}
+        onDisplayUnit={(column, displayUnit) => dispatch({ type: 'unit-display', column, displayUnit })}
       />
 
       {state.notices.length > 0 && (
@@ -350,12 +364,14 @@ export function Workspace({ state, dispatch }: { state: AppState; dispatch: Disp
                 Clear highlight
               </button>
             )}
+            <ThemeSelect value={theme.preference} onChange={theme.onChange} />
           </div>
         </div>
         {main.analysis && (
           <FindingsPanel
             key={data.sha256}
             analysis={main.analysis}
+            printing={printing}
             focus={state.focus}
             activeAlternative={state.altMode === 'chosen' ? state.altLabel : ''}
             onFocus={(id) => dispatch({ type: 'focus', id })}
@@ -371,6 +387,7 @@ export function Workspace({ state, dispatch }: { state: AppState; dispatch: Disp
                 altAnalysis={second.analysis}
                 xLabel={xLabel}
                 yLabel={yLabel}
+                yMeta={data.meta[spec.y]}
                 issues={data.dataset.issues}
               />
             )}

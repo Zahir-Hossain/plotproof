@@ -5,9 +5,13 @@ import { loadFile, loadSample } from './lib/data';
 import { initialState, reducer } from './state';
 import { Landing } from './components/Landing';
 import { Workspace } from './components/Workspace';
+import { useAppearance } from './lib/appearance';
+import { PaletteContext, darkPalette, lightPalette } from './theme';
 
 export function App() {
   const [state, dispatch] = useReducer(reducer, initialState);
+  const appearance = useAppearance();
+  const palette = appearance.mode === 'dark' ? darkPalette : lightPalette;
 
   const openSample = useCallback(async (id: string) => {
     const sample = sampleById(id);
@@ -36,8 +40,14 @@ export function App() {
     if (id) void openSample(id);
   }, [openSample]);
 
-  if (state.screen === 'workspace' && state.data && state.spec) {
-    return <Workspace state={state} dispatch={dispatch} />;
-  }
-  return <Landing onSample={openSample} onFile={openFile} issues={state.loadIssues} busy={state.busy} />;
+  const theme = { preference: appearance.preference, onChange: appearance.setPreference };
+  return (
+    <PaletteContext.Provider value={palette}>
+      {state.screen === 'workspace' && state.data && state.spec ? (
+        <Workspace state={state} dispatch={dispatch} theme={theme} printing={appearance.printing} />
+      ) : (
+        <Landing onSample={openSample} onFile={openFile} issues={state.loadIssues} busy={state.busy} theme={theme} />
+      )}
+    </PaletteContext.Provider>
+  );
 }

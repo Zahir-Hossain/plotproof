@@ -1,5 +1,5 @@
 import fontUrl from '@fontsource-variable/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-wght-normal.woff2?url';
-import { theme } from '../theme';
+import { DARK_TO_LIGHT, theme } from '../theme';
 
 let fontDataUri: Promise<string> | null = null;
 
@@ -44,6 +44,14 @@ function exportClone(svg: SVGSVGElement): SVGSVGElement {
     el.removeAttribute('data-emphasis');
   });
   clone.querySelectorAll('[pointer-events="none"]').forEach((el) => el.remove());
+  // Exports always use the light palette, whatever the screen shows.
+  for (const el of [clone, ...clone.querySelectorAll('*')]) {
+    for (const attr of ['fill', 'stroke']) {
+      const v = el.getAttribute(attr);
+      const light = v ? DARK_TO_LIGHT.get(v.toLowerCase()) : undefined;
+      if (light) el.setAttribute(attr, light);
+    }
+  }
   return clone;
 }
 
