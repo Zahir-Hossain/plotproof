@@ -1,0 +1,118 @@
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { expect, test, type Page } from '@playwright/test';
+
+const require = createRequire(import.meta.url);
+const axeSource = readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
+
+async function axe(page: Page) {
+  await page.addScriptTag({ content: axeSource });
+  return page.evaluate(async () => {
+    // @ts-expect-error: injected global
+    const r = await window.axe.run(document, { resultTypes: ['violations'] });
+    return (r.violations as { id: string; impact: string; nodes: unknown[] }[]).map((v) => ({ id: v.id, impact: v.impact, count: v.nodes.length }));
+  });
+}
+
+test('landing: the specimen demonstrates the axis decision', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('See what your data is really saying.');
+  const gauge = page.locator('.specimen .gauge');
+  await expect(gauge).toContainText('7.85×');
+  await page.getByRole('button', { name: 'Start the axis at zero' }).click();
+  await expect(gauge).not.toContainText('7.85×');
+  await expect(page.locator('.specimen-title')).toHaveText('Bars start at zero, so their lengths are proportional to the values.');
+  const violations = await axe(page);
+  expect(violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')).toEqual([]);
+});
+
+test('workspace: finding, alternative, edit, and the finding resolves', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open the penguin example' }).click();
+  const findings = page.locator('aside.findings');
+  await expect(findings.getByRole('button', { name: /Discrepancy\s*Bars start at 3,500 g, not zero/ })).toBeVisible();
+  await expect(findings).toContainText('Lie factor = (7.85 − 1) / (1.37 − 1) = 18.4');
+  await expect(page.locator('#alt-title + p')).toHaveText('Start the axis at zero');
+
+  // Choose a different alternative from the finding.
+  await findings.getByRole('button', { name: 'Compare: Keep the range, show dots with 95% intervals' }).click();
+  await expect(page.locator('#alt-title + p')).toHaveText('Keep the range, show dots with 95% intervals');
+  await expect(page.locator('.ledger')).toContainText('Dots with intervals');
+
+  // Fix the specified chart: clear the axis floor.
+  const from = page.getByRole('textbox', { name: 'Axis from' });
+  await from.fill('');
+  await from.press('Enter');
+  await expect(findings.getByRole('button', { name: /Bars start at/ })).toHaveCount(0);
+  await expect(findings).toContainText('1 to consider');
+
+  const violations = await axe(page);
+  expect(violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')).toEqual([]);
+});
+
+test('workspace: keyboard reading of chart values', async ({ page }) => {
+  await page.goto('/?example=penguins');
+  const chart = page.getByRole('group', { name: /Chart as specified/ });
+  await chart.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('.chart-live').first()).toContainText('Adelie');
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('.chart-live').first()).toContainText('Gentoo');
+});
+
+test('exports: PNG, SVG and both report formats', async ({ page }) => {
+  await page.goto('/?example=penguins');
+  await expect(page.locator('aside.findings')).toBeVisible();
+  const run = async (id: string) => {
+    await page.getByRole('button', { name: 'Export' }).click();
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator(`[data-export="${id}"]`).click()]);
+    return { name: download.suggestedFilename(), body: readFileSync((await download.path())!) };
+  };
+
+  const png = await run('png-comparison');
+  expect(png.name).toBe('penguins-comparison.png');
+  expect(png.body.subarray(1, 4).toString()).toBe('PNG');
+  expect(png.body.length).toBeGreaterThan(20_000);
+
+  const svg = await run('svg-specified');
+  const svgText = svg.body.toString('utf8');
+  expect(svgText).toContain('<svg');
+  expect(svgText).toContain('@font-face');
+  expect(svgText).toContain('Body mass (g), mean');
+
+  const md = await run('report-md');
+  const mdText = md.body.toString('utf8');
+  expect(mdText).toContain('# PlotProof audit: penguins.csv');
+  expect(mdText).toMatch(/SHA-256: `[0-9a-f]{64}`/);
+  expect(mdText).toContain('Lie factor');
+
+  const json = JSON.parse((await run('report-json')).body.toString('utf8'));
+  expect(json.schema).toBe('plotproof-audit/1');
+  expect(json.findings[0].id).toBe('bar-proportion');
+  expect(json.differences).toEqual([{ decision: 'Axis from', specified: '3500', alternative: 'Automatic' }]);
+});
+
+test('upload: a valid file loads and its problems are reported; an invalid file is refused', async ({ page }) => {
+  await page.goto('/');
+  const csv = ['site,level', 'A,12', 'A,14', 'A,<5', 'B,20', 'B,22', 'B,21', 'C,9', 'C,NA', 'C,11'].join('\n');
+  await page.locator('input[type=file]').setInputFiles({ name: 'samples.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  const findings = page.locator('aside.findings');
+  await expect(findings).toContainText('1 level entry is not a number and is left out');
+  await expect(page.locator('.dataset-name')).toContainText('samples.csv');
+  await expect(page.locator('.tag-uploaded')).toHaveText('Your file');
+
+  await page.getByRole('button', { name: 'Change data' }).click();
+  await page.locator('input[type=file]').setInputFiles({ name: 'notes.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b\nx,y\nz,w\n') });
+  await expect(page.getByRole('alert')).toContainText('No column contains numbers');
+});
+
+test('mobile: no horizontal overflow on landing or workspace', async ({ browser }) => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  for (const url of ['/', '/?example=clinic']) {
+    await page.goto(url);
+    await page.waitForTimeout(300);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow, url).toBeLessThanOrEqual(0);
+  }
+  await page.close();
+});

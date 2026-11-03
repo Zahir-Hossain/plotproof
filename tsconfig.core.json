@@ -1,0 +1,9 @@
+{
+  "//": "The analysis core must run anywhere (browser, Node, a future CLI). This config compiles it with no DOM and no Node types, so any accidental use of window, document or fs fails the type check.",
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": []
+  },
+  "include": ["src/core"]
+}

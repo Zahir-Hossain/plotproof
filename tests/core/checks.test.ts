@@ -1,0 +1,253 @@
+import { describe, expect, it } from 'vitest';
+import fc from 'fast-check';
+import { scaleLinear } from 'd3-scale';
+import { analyze } from '../../src/core/analyze';
+import { buildModel } from '../../src/core/model';
+import type { Analysis, ChartSpec } from '../../src/core/types';
+import { dataset, groupsCsv, meta, spec } from './helpers';
+
+const run = (csv: string, s: Partial<ChartSpec> & Pick<ChartSpec, 'x' | 'y'>, m = meta()): Analysis =>
+  analyze(dataset(csv), spec(s), { y: m, xLabel: s.x });
+
+const byId = (a: Analysis, id: string) => a.findings.find((f) => f.id === id);
+
+describe('bar proportion (lie factor)', () => {
+  it('matches the hand computed example', () => {
+    // Means 50 and 52, axis from 48: drawn lengths 2 and 4.
+    const a = run(groupsCsv({ A: [50], B: [52] }), { x: 'g', y: 'v', yMin: 48 });
+    const f = byId(a, 'bar-proportion')!;
+    expect(f.kind).toBe('discrepancy');
+    expect(f.values.drawnRatio).toBeCloseTo(2, 12);
+    expect(f.values.dataRatio).toBeCloseTo(1.04, 12);
+    expect(f.values.lieFactor).toBeCloseTo(25, 10);
+    expect(f.marks).toEqual(['A', 'B']);
+  });
+
+  it('agrees with pixel geometry from an independent scale', () => {
+    const a = run(groupsCsv({ A: [3700], B: [5076], C: [4100] }), { x: 'g', y: 'v', yMin: 3500 });
+    const y = scaleLinear().domain(a.model.yDomain).range([300, 0]);
+    const height = (v: number) => y(a.model.anchor!) - y(v);
+    const f = byId(a, 'bar-proportion')!;
+    expect(f.values.drawnRatio as number).toBeCloseTo(height(5076) / height(3700), 9);
+  });
+
+  it('passes when bars start at zero', () => {
+    const a = run(groupsCsv({ A: [5], B: [9] }), { x: 'g', y: 'v' });
+    expect(byId(a, 'bar-proportion')!.kind).toBe('pass');
+  });
+
+  it('equals v_min / (v_min − b) and is invariant to a change of units (property)', () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.integer({ min: 100, max: 10_000 }), { minLength: 2, maxLength: 6 }),
+        fc.double({ min: 0.05, max: 0.95, noNaN: true }),
+        fc.double({ min: 0.001, max: 1000, noNaN: true }),
+        (values, frac, k) => {
+          fc.pre(new Set(values).size === values.length);
+          const groups = Object.fromEntries(values.map((v, i) => [`G${i}`, [v]]));
+          const vmin = Math.min(...values);
+          const b = Math.floor(vmin * frac);
+          fc.pre(b > 0);
+          const f1 = byId(run(groupsCsv(groups), { x: 'g', y: 'v', yMin: b, yMax: 20_000 }), 'bar-proportion')!;
+          expect(f1.values.lieFactor as number).toBeCloseTo(vmin / (vmin - b), 8);
+          const scaled = Object.fromEntries(values.map((v, i) => [`G${i}`, [v * k]]));
+          const f2 = byId(run(groupsCsv(scaled), { x: 'g', y: 'v', yMin: b * k, yMax: 20_000 * k }), 'bar-proportion')!;
+          expect(Math.abs((f2.values.lieFactor as number) - (f1.values.lieFactor as number))).toBeLessThan(1e-6 * (f1.values.lieFactor as number));
+        },
+      ),
+      { numRuns: 150 },
+    );
+  });
+
+  it('handles all negative values symmetrically', () => {
+    const pos = byId(run(groupsCsv({ A: [50], B: [52] }), { x: 'g', y: 'v', yMin: 48 }), 'bar-proportion')!;
+    const neg = byId(run(groupsCsv({ A: [-50], B: [-52] }), { x: 'g', y: 'v', yMax: -48 }), 'bar-proportion')!;
+    expect(neg.values.lieFactor as number).toBeCloseTo(pos.values.lieFactor as number, 10);
+  });
+
+  it('flags mixed sign bars that are not anchored at zero', () => {
+    const a = run(groupsCsv({ A: [-5], B: [8] }), { x: 'g', y: 'v', yMin: -2 });
+    expect(a.model.anchor).toBe(0);
+    const b = run(groupsCsv({ A: [-5], B: [8] }), { x: 'g', y: 'v', yMin: 1, yMax: 10 });
+    expect(byId(b, 'bar-proportion')!.title).toContain('both signs');
+  });
+
+  it('does not apply to dots or lines', () => {
+    const a = run(groupsCsv({ A: [50, 51], B: [52, 53] }), { x: 'g', y: 'v', yMin: 48, kind: 'dot' });
+    expect(byId(a, 'bar-proportion')).toBeUndefined();
+    expect(byId(a, 'vertical-zoom')!.kind).toBe('note');
+  });
+});
+
+describe('hidden and clipped values', () => {
+  it('reports bars cut off by the axis maximum', () => {
+    const a = run(groupsCsv({ A: [5], B: [50] }), { x: 'g', y: 'v', yMax: 20 });
+    expect(a.model.marks.find((m) => m.key === 'B')!.visibility).toBe('clipped-high');
+    expect(byId(a, 'clipped-bars')!.kind).toBe('discrepancy');
+  });
+
+  it('reports bars that vanish below the axis floor', () => {
+    const a = run(groupsCsv({ A: [5], B: [50], C: [60] }), { x: 'g', y: 'v', yMin: 10 });
+    expect(a.model.marks.find((m) => m.key === 'A')!.visibility).toBe('outside-low');
+    expect(byId(a, 'hidden-range')!.values.count).toBe(1);
+  });
+
+  it('reports values a log axis cannot draw', () => {
+    const a = run(groupsCsv({ A: [0], B: [10], C: [100] }), { x: 'g', y: 'v', yScale: 'log', kind: 'dot' });
+    expect(byId(a, 'hidden-log')!.values.count).toBe(1);
+  });
+
+  it('ignores an impossible log floor and says so', () => {
+    const m = buildModel(dataset(groupsCsv({ A: [1], B: [10] })), spec({ x: 'g', y: 'v', yScale: 'log', yMin: 0, kind: 'dot' }));
+    expect(m.yDomain[0]).toBeGreaterThan(0);
+    expect(m.specIssues.length).toBe(1);
+  });
+
+  it('passes when everything is drawn', () => {
+    expect(byId(run(groupsCsv({ A: [1], B: [2] }), { x: 'g', y: 'v' }), 'hidden-values')!.kind).toBe('pass');
+  });
+});
+
+describe('log and dynamic range', () => {
+  it('suggests a log axis for four orders of magnitude', () => {
+    const a = run(groupsCsv({ A: [1], B: [10], C: [100], D: [10000] }), { x: 'g', y: 'v' });
+    const f = byId(a, 'dynamic-range')!;
+    expect(f.values.orders).toBeCloseTo(4, 12);
+    expect(f.alternatives[0]!.patch).toEqual({ yScale: 'log', kind: 'dot' });
+  });
+
+  it('warns that bars on a log axis depend on the floor', () => {
+    const a = run(groupsCsv({ A: [10], B: [1000] }), { x: 'g', y: 'v', yScale: 'log' });
+    const f = byId(a, 'log-bars')!;
+    expect(f.kind).toBe('consider');
+    expect(f.values.drawnRatio as number).not.toBeCloseTo(f.values.drawnRatioLowerFloor as number, 3);
+  });
+});
+
+describe('measurement scale', () => {
+  it('asks to declare the scale when unknown, and flags bars on an interval scale', () => {
+    const csv = groupsCsv({ A: [20], B: [25] });
+    const unknown = run(csv, { x: 'g', y: 'v' }, meta('Temperature', '°C', 'unknown'));
+    expect(unknown.notEvaluated.some((n) => n.id === 'measurement-scale')).toBe(true);
+    const interval = run(csv, { x: 'g', y: 'v' }, meta('Temperature', '°C', 'interval'));
+    expect(byId(interval, 'measurement-scale')!.kind).toBe('consider');
+  });
+});
+
+describe('missing values and gaps', () => {
+  const monthly = (months: string[], empty: string[] = []) =>
+    ['m,v', ...months.map((m, i) => `${m},${empty.includes(m) ? '' : 100 + i}`)].join('\n') + '\n';
+  const months = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, i) => {
+      const k = from + i;
+      return `${2020 + Math.floor(k / 12)}-${String((k % 12) + 1).padStart(2, '0')}`;
+    });
+
+  it('counts absent and empty months in a monthly series', () => {
+    const ms = [...months(0, 3), ...months(6, 11)]; // May and Jun 2020 absent
+    const csv = monthly(ms, ['2020-09']);
+    const a = run(csv, { x: 'm', y: 'v', kind: 'line', gaps: 'connect' });
+    const f = byId(a, 'gaps')!;
+    expect(a.model.regularity).toMatchObject({ unit: 'month', step: 1 });
+    expect(f.kind).toBe('consider');
+    expect(f.values).toMatchObject({ missing: 3, gaps: 2, explicit: 1 });
+    expect(f.observed).toContain('May 2020 to Jun 2020 (2)');
+    const broken = run(csv, { x: 'm', y: 'v', kind: 'line', gaps: 'break' });
+    expect(byId(broken, 'gaps')!.kind).toBe('note');
+    expect(broken.model.segments.length).toBe(3);
+  });
+
+  it('passes a complete series and leaves irregular spacing unevaluated', () => {
+    expect(byId(run(monthly(months(0, 11)), { x: 'm', y: 'v', kind: 'line' }), 'gaps')!.kind).toBe('pass');
+    const irregular = 'x,v\n1,1\n2,2\n4.5,3\n9,4\n9.7,5\n';
+    expect(run(irregular, { x: 'x', y: 'v', kind: 'line' }).notEvaluated.some((n) => n.id === 'gaps')).toBe(true);
+  });
+
+  it('reports missing values per group', () => {
+    const csv = 'g,v\nA,1\nA,NA\nA,3\nB,4\nB,5\n';
+    const f = byId(run(csv, { x: 'g', y: 'v' }), 'missing-y')!;
+    expect(f.values.missingY).toBe(1);
+    expect(f.observed).toContain('A 1 of 3');
+  });
+});
+
+describe('outliers and influence', () => {
+  const groups = {
+    A: [100, 102, 98, 101, 99, 100, 400], // one extreme value pulls the mean above B
+    B: [140, 142, 138, 141, 139, 140, 141],
+    C: [60, 61, 59, 62, 58, 60, 61],
+  };
+
+  it('flags the extreme value and detects the change of order', () => {
+    const a = run(groupsCsv(groups), { x: 'g', y: 'v' });
+    const f = byId(a, 'outliers')!;
+    expect(f.kind).toBe('consider');
+    expect(f.values).toMatchObject({ flagged: 1, orderChanges: true });
+    expect(f.observed).toContain('A moves from 1st to 2nd place');
+  });
+
+  it('excluding flagged values is reported and reversible', () => {
+    const a = run(groupsCsv(groups), { x: 'g', y: 'v', outliers: 'exclude' });
+    expect(a.model.rows.excludedOutliers).toBe(1);
+    expect(a.model.marks.find((m) => m.key === 'A')!.value).toBeCloseTo(100, 12);
+    expect(byId(a, 'outliers')!.alternatives[0]!.patch).toEqual({ outliers: 'include' });
+  });
+
+  it('notes outliers that do not change the order', () => {
+    const g = { ...groups, A: [100, 102, 98, 101, 99, 100, 160] };
+    expect(byId(run(groupsCsv(g), { x: 'g', y: 'v' }), 'outliers')!.kind).toBe('note');
+  });
+
+  it('finds a spike in a line and its effect on the axis', () => {
+    const lines = ['t,v', ...Array.from({ length: 20 }, (_, i) => `${i},${i === 12 ? 400 : 100 + (i % 3)}`)];
+    const a = run(lines.join('\n'), { x: 't', y: 'v', kind: 'line' });
+    const f = byId(a, 'outliers')!;
+    expect(f.values).toMatchObject({ flagged: 1, setsAxis: true });
+    expect(f.kind).toBe('consider');
+  });
+});
+
+describe('mean versus median', () => {
+  it('detects groups whose order flips', () => {
+    const a = run(groupsCsv({ A: [1, 1, 1, 1, 30], B: [3, 3, 3, 3, 3] }), { x: 'g', y: 'v' });
+    expect(byId(a, 'mean-median')!.kind).toBe('consider');
+  });
+  it('passes when order agrees', () => {
+    const a = run(groupsCsv({ A: [1, 2, 3], B: [5, 6, 7] }), { x: 'g', y: 'v' });
+    expect(byId(a, 'mean-median')!.kind).toBe('pass');
+  });
+});
+
+describe('uncertainty', () => {
+  it('distinguishes resolved and unresolved neighbouring pairs', () => {
+    const close = run(groupsCsv({ A: [10, 12, 11, 13], B: [11, 13, 12, 10] }), { x: 'g', y: 'v' });
+    expect(byId(close, 'uncertainty')!.kind).toBe('consider');
+    const far = run(groupsCsv({ A: [10, 11, 10, 11], B: [50, 51, 50, 51] }), { x: 'g', y: 'v' });
+    expect(byId(far, 'uncertainty')!.kind).toBe('note');
+  });
+  it('flags single observations', () => {
+    const a = run(groupsCsv({ A: [10], B: [11, 12] }), { x: 'g', y: 'v' });
+    expect(byId(a, 'single-observation')!.kind).toBe('consider');
+  });
+  it('explains what SD error bars show', () => {
+    const a = run(groupsCsv({ A: [10, 12, 11], B: [20, 21, 22] }), { x: 'g', y: 'v', interval: 'sd' });
+    expect(byId(a, 'uncertainty')!.title).toContain('spread');
+  });
+});
+
+describe('metamorphic properties of the analyzer', () => {
+  const summary = (a: Analysis) => a.findings.map((f) => `${f.id}:${f.kind}`).sort();
+
+  it('row order does not change the findings', () => {
+    const rows = ['g,v', ...Object.entries({ A: [1, 2, 3, 30, 2, 2], B: [5, 6, 5, 6, 7], C: [2, 2, 3] }).flatMap(([g, vs]) => vs.map((v) => `${g},${v}`))];
+    fc.assert(
+      fc.property(fc.shuffledSubarray(rows.slice(1), { minLength: rows.length - 1, maxLength: rows.length - 1 }), (shuffled) => {
+        const s = { x: 'g', y: 'v', yMin: 1, sort: 'label' as const };
+        const a = run([rows[0], ...rows.slice(1)].join('\n'), s);
+        const b = run([rows[0], ...shuffled].join('\n'), s);
+        expect(summary(b)).toEqual(summary(a));
+      }),
+      { numRuns: 50 },
+    );
+  });
+});

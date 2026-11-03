@@ -1,0 +1,356 @@
+import { aggregateValue } from '../model';
+import { mean, median, standardDeviation, sum } from '../stats/descriptive';
+import { meanInterval, welchInterval } from '../stats/intervals';
+import { MIN_OBSERVATIONS_FOR_OUTLIERS } from '../stats/robust';
+import { formatPercent, listJoin, plural } from '../format';
+import type { Alternative, Finding, Mark, MarkStats, NotEvaluated } from '../types';
+import { type CheckContext, type CheckOutput, REFS, finding, fp, fr, fv, pass } from './context';
+
+const EMPTY: CheckOutput = { findings: [], notEvaluated: [] };
+
+function statsOf(values: number[]): MarkStats {
+  const n = values.length;
+  const sd = n >= 2 ? standardDeviation(values) : Number.NaN;
+  const ci = meanInterval(values);
+  return {
+    n,
+    mean: n ? mean(values) : Number.NaN,
+    median: n ? median(values) : Number.NaN,
+    sd,
+    se: n >= 2 ? sd / Math.sqrt(n) : Number.NaN,
+    sum: sum(values),
+    ciLower: ci ? ci.lower : null,
+    ciUpper: ci ? ci.upper : null,
+  };
+}
+
+/** Keys ordered from largest to smallest value; ties keep their current order. */
+function rankKeys(entries: { key: string; value: number }[]): string[] {
+  return [...entries].sort((a, b) => b.value - a.value).map((e) => e.key);
+}
+
+function ordinal(n: number): string {
+  const s = ['th', 'st', 'nd', 'rd'];
+  const v = n % 100;
+  return n + (s[(v - 20) % 10] ?? s[v] ?? s[0]!);
+}
+
+/** Unusual observations within groups (bars, dots) and their influence on the chart's order. */
+export function checkOutliers(ctx: CheckContext): CheckOutput {
+  const { spec, model } = ctx;
+  if (spec.kind === 'line') return checkLineOutliers(ctx);
+  const marks = model.marks;
+  if (marks.length === 0) return EMPTY;
+  const screened = marks.filter((m) => m.observations.length + m.excluded.length >= MIN_OBSERVATIONS_FOR_OUTLIERS);
+  const small = marks.filter((m) => m.observations.length + m.excluded.length < MIN_OBSERVATIONS_FOR_OUTLIERS);
+  const notEvaluated: NotEvaluated[] = [];
+  const how = [
+    'Modified z score within each group: M = 0.6745 × (x − median) / MAD',
+    'Flagged when |M| > 3.5 (Iglewicz and Hoaglin 1993)',
+  ];
+  if (small.length) {
+    how.push(`Not screened (fewer than ${MIN_OBSERVATIONS_FOR_OUTLIERS} observations): ${listJoin(small.slice(0, 5).map((m) => m.label))}${small.length > 5 ? ` and ${small.length - 5} more` : ''}`);
+  }
+  if (screened.length === 0) {
+    notEvaluated.push({
+      id: 'outliers',
+      title: 'Unusual observations within groups',
+      reason: `Every group has fewer than ${MIN_OBSERVATIONS_FOR_OUTLIERS} observations, too few to judge what is unusual.`,
+    });
+    return { findings: [], notEvaluated };
+  }
+
+  const all = marks.map((m) => {
+    const obs = [...m.observations, ...m.excluded].sort((a, b) => a.row - b.row);
+    return { mark: m, obs, flagged: obs.filter((o) => o.flagged) };
+  });
+  const flaggedTotal = all.reduce((acc, g) => acc + g.flagged.length, 0);
+  if (flaggedTotal === 0) {
+    return { findings: [pass('outliers', 'No observation is far from its group median (|M| ≤ 3.5 in every screened group).', how)], notEvaluated };
+  }
+
+  const excluding = spec.outliers === 'exclude';
+  // Counterfactual: the other choice about flagged observations.
+  const counter = all.map((g) => {
+    const values = excluding ? g.obs.map((o) => o.y) : g.obs.filter((o) => !o.flagged).map((o) => o.y);
+    const st = statsOf(values);
+    return { key: g.mark.key, label: g.mark.label, now: g.mark.value, other: st.n ? aggregateValue(st, spec.aggregate) : Number.NaN };
+  });
+  const rankNow = rankKeys(counter.map((c) => ({ key: c.key, value: c.now })));
+  const rankOther = rankKeys(counter.filter((c) => Number.isFinite(c.other)).map((c) => ({ key: c.key, value: c.other })));
+  const orderChanges = rankNow.length === rankOther.length && rankNow.some((k, i) => rankOther[i] !== k);
+  const affected = counter.filter((c, i) => all[i]!.flagged.length > 0);
+  const biggest = [...affected].sort(
+    (a, b) => Math.abs(b.other - b.now) / Math.abs(b.now || 1) - Math.abs(a.other - a.now) / Math.abs(a.now || 1),
+  )[0]!;
+  const change = (biggest.other - biggest.now) / Math.abs(biggest.now);
+  const extreme = all
+    .flatMap((g) => g.flagged.map((o) => ({ o, label: g.mark.label })))
+    .sort((a, b) => Math.abs(b.o.score) - Math.abs(a.o.score))[0]!;
+
+  let orderText = 'The order of the groups would not change.';
+  if (orderChanges) {
+    const moved = rankNow.find((k, i) => rankOther[i] !== k)!;
+    const label = counter.find((c) => c.key === moved)!.label;
+    orderText = `That changes the order of the groups: ${label} moves from ${ordinal(rankNow.indexOf(moved) + 1)} to ${ordinal(rankOther.indexOf(moved) + 1)} place.`;
+  }
+  const agg = spec.aggregate;
+  const observed = excluding
+    ? `Including them would change the ${agg} of ${biggest.label} from ${fv(ctx, biggest.now)} to ${fv(ctx, biggest.other)} (${change > 0 ? '+' : ''}${formatPercent(change, 1)}). ${orderText}`
+    : `The most extreme is ${fv(ctx, extreme.o.y)} in ${extreme.label} (M = ${fr(extreme.o.score)}). Leaving the flagged values out would change the ${agg} of ${biggest.label} from ${fv(ctx, biggest.now)} to ${fv(ctx, biggest.other)} (${change > 0 ? '+' : ''}${formatPercent(change, 1)}). ${orderText}`;
+
+  const alternatives: Alternative[] = excluding
+    ? [{ label: 'Include the flagged observations', patch: { outliers: 'include' } }]
+    : [
+        { label: 'Show the observations', patch: { showObservations: true } },
+        { label: 'Compare without flagged observations', patch: { outliers: 'exclude' } },
+      ];
+  if (!excluding && spec.aggregate === 'mean') alternatives.push({ label: 'Use medians', patch: { aggregate: 'median' } });
+
+  const flaggedLines = all
+    .filter((g) => g.flagged.length)
+    .slice(0, 6)
+    .map((g) => `${g.mark.label}: ${g.flagged.map((o) => `${fp(o.y)} (M = ${fr(o.score)}, row ${o.row + 2})`).join(', ')}`);
+
+  const f: Finding = finding({
+    id: 'outliers',
+    kind: orderChanges ? 'consider' : 'note',
+    title: excluding
+      ? `${plural(flaggedTotal, 'flagged observation')} ${flaggedTotal === 1 ? 'is' : 'are'} excluded from the summaries`
+      : `${plural(flaggedTotal, 'observation')} ${flaggedTotal === 1 ? 'is' : 'are'} far from ${flaggedTotal === 1 ? 'its' : 'their'} group median`,
+    observed,
+    why: 'A summary such as the mean can be pulled by a few extreme observations. When that changes which group looks largest, the chart\'s main comparison rests on those few values.',
+    how: [...how, ...flaggedLines, 'Row numbers count the header as row 1'],
+    limits: 'A flag says a value is unusual for its group, not that it is wrong. Check the source before excluding anything, and say so in the caption if you do.',
+    marks: affected.map((a) => a.key),
+    alternatives,
+    values: { flagged: flaggedTotal, orderChanges, largestRelativeChange: change, excluding },
+    references: [REFS.iglewicz, REFS.mirages],
+  });
+  return { findings: [f], notEvaluated };
+}
+
+function checkLineOutliers(ctx: CheckContext): CheckOutput {
+  const { model, spec } = ctx;
+  const all = [...model.marks, ...model.removed].sort((a, b) => (a.x as number) - (b.x as number));
+  if (model.xType === 'category') return EMPTY;
+  if (all.length < 7) {
+    return {
+      findings: [],
+      notEvaluated: [{ id: 'outliers', title: 'Unusual points in the series', reason: 'Fewer than 7 points: too few to compare each point with its neighbours.' }],
+    };
+  }
+  const how = [
+    'Residual of each point from the median of up to two neighbours on each side',
+    'Modified z score of the residuals; flagged when |M| > 3.5 (Iglewicz and Hoaglin 1993)',
+  ];
+  const flagged = all.filter((m) => m.flagged);
+  if (flagged.length === 0) {
+    return { findings: [pass('outliers', 'No point departs sharply from its neighbours.', how)], notEvaluated: [] };
+  }
+  const excluding = spec.outliers === 'exclude';
+  const rest = all.filter((m) => !m.flagged).map((m) => m.value);
+  const restLo = Math.min(...rest);
+  const restHi = Math.max(...rest);
+  const [dmin, dmax] = model.yDomain;
+  const occupancyNow = (restHi - restLo) / (dmax - dmin);
+  const flaggedSetsAxis =
+    !excluding &&
+    ((spec.yMax === null && flagged.some((m) => m.value > restHi)) || (spec.yMin === null && flagged.some((m) => m.value < restLo)));
+  const names = listJoin(flagged.slice(0, 4).map((m) => `${m.label} (${fv(ctx, m.value)})`));
+  let observed = `${names}${flagged.length > 4 ? ` and ${flagged.length - 4} more` : ''}.`;
+  if (flaggedSetsAxis) {
+    observed += ` ${flagged.length === 1 ? 'This point extends' : 'These points extend'} the automatic axis; the other points fill ${formatPercent(occupancyNow)} of its height.`;
+  }
+  return {
+    findings: [
+      finding({
+        id: 'outliers',
+        kind: flaggedSetsAxis && occupancyNow < 0.5 ? 'consider' : 'note',
+        title: excluding
+          ? `${plural(flagged.length, 'flagged point')} ${flagged.length === 1 ? 'is' : 'are'} left out of the line`
+          : `${plural(flagged.length, 'point')} ${flagged.length === 1 ? 'departs' : 'depart'} sharply from ${flagged.length === 1 ? 'its' : 'their'} neighbours`,
+        observed,
+        why: 'A single extreme point can set the scale of the whole chart and flatten everything else. It can also be a real event that the chart should show.',
+        how: [...how, ...flagged.slice(0, 6).map((m) => `${m.label}: ${fp(m.value)}`)],
+        limits: 'A flag does not say whether the point is an error, a change in how data were recorded, or a real event. That needs the source.',
+        marks: flagged.map((m) => m.key),
+        alternatives: excluding
+          ? [{ label: 'Include the flagged points', patch: { outliers: 'include' } }]
+          : [{ label: 'Compare without the flagged points', patch: { outliers: 'exclude' } }],
+        values: { flagged: flagged.length, setsAxis: flaggedSetsAxis, occupancyOfOthers: occupancyNow },
+        references: [REFS.iglewicz],
+      }),
+    ],
+    notEvaluated: [],
+  };
+}
+
+/** Does the choice between mean and median change the order of the groups? */
+export function checkMeanMedian(ctx: CheckContext): CheckOutput {
+  const { spec, model } = ctx;
+  if (spec.kind === 'line' || (spec.aggregate !== 'mean' && spec.aggregate !== 'median')) return EMPTY;
+  const marks = model.marks.filter((m) => m.stats.n >= 2);
+  if (marks.length < 2) return EMPTY;
+  const how = marks.slice(0, 8).map((m) => `${m.label}: mean ${fp(m.stats.mean)}, median ${fp(m.stats.median)} (n = ${m.stats.n})`);
+  const flips: [Mark, Mark][] = [];
+  for (let i = 0; i < marks.length; i++) {
+    for (let j = i + 1; j < marks.length; j++) {
+      const a = marks[i]!;
+      const b = marks[j]!;
+      const dMean = a.stats.mean - b.stats.mean;
+      const dMed = a.stats.median - b.stats.median;
+      if (dMean * dMed < 0) flips.push(dMean > 0 ? [a, b] : [b, a]);
+    }
+  }
+  if (flips.length === 0) {
+    return { findings: [pass('mean-median', 'Means and medians put the groups in the same order (ties aside).', how)], notEvaluated: [] };
+  }
+  const other = spec.aggregate === 'mean' ? 'median' : 'mean';
+  const text = flips
+    .slice(0, 2)
+    .map(
+      ([hi, lo]) =>
+        `${hi.label} is above ${lo.label} by mean (${fv(ctx, hi.stats.mean)} vs ${fv(ctx, lo.stats.mean)}) but below it by median (${fv(ctx, hi.stats.median)} vs ${fv(ctx, lo.stats.median)}).`,
+    )
+    .join(' ');
+  return {
+    findings: [
+      finding({
+        id: 'mean-median',
+        kind: 'consider',
+        title: 'Means and medians rank the groups differently',
+        observed: text + (flips.length > 2 ? ` ${plural(flips.length - 2, 'more pair')} ${flips.length - 2 === 1 ? 'swaps' : 'swap'} as well.` : ''),
+        why: 'The mean responds to every value, including extremes; the median to the middle of the data. When they disagree about the order, the groups are skewed or contain unusual values, and the ranking in the chart depends on which summary was picked.',
+        how,
+        limits: 'Neither summary is correct by default. Use the one that answers your question, and consider showing the observations.',
+        marks: [...new Set(flips.flatMap(([a, b]) => [a.key, b.key]))],
+        alternatives: [
+          { label: other === 'median' ? 'Use medians' : 'Use means', patch: { aggregate: other } },
+          { label: 'Show the observations', patch: { showObservations: true } },
+        ],
+        values: { pairsSwapped: flips.length },
+      }),
+    ],
+    notEvaluated: [],
+  };
+}
+
+/** Sample size, intervals and whether neighbouring groups are distinguishable. */
+export function checkUncertainty(ctx: CheckContext): CheckOutput {
+  const { spec, model } = ctx;
+  if (spec.kind === 'line' || model.marks.length === 0) return EMPTY;
+  if (spec.aggregate === 'median') {
+    return { findings: [], notEvaluated: [{ id: 'uncertainty', title: 'Uncertainty of the medians', reason: 'Intervals for medians are not computed in this version.' }] };
+  }
+  if (spec.aggregate === 'sum' || spec.aggregate === 'count') {
+    return {
+      findings: [],
+      notEvaluated: [{ id: 'uncertainty', title: `Uncertainty of the ${spec.aggregate}s`, reason: 'Uncertainty for sums and counts depends on how the data were collected, which the file does not say.' }],
+    };
+  }
+  const marks = model.marks;
+  const single = marks.filter((m) => m.stats.n < 2);
+  const estimable = marks.filter((m) => m.stats.n >= 2);
+  const findings: Finding[] = [];
+
+  if (single.length) {
+    findings.push(
+      finding({
+        id: 'single-observation',
+        kind: 'consider',
+        title: `${plural(single.length, 'mark')} ${single.length === 1 ? 'shows' : 'show'} a single observation`,
+        observed: `${listJoin(single.slice(0, 5).map((m) => m.label))} ${single.length === 1 ? 'has' : 'have'} only one value, so the "mean" is that value and its uncertainty cannot be estimated.`,
+        why: 'A single observation looks exactly like a well estimated mean in a bar or dot chart.',
+        how: ['n = 1 for these groups'],
+        limits: 'One observation can be correct; it just cannot show how much it would vary.',
+        marks: single.map((m) => m.key),
+        values: { count: single.length },
+      }),
+    );
+  }
+  if (estimable.length < 2) return { findings, notEvaluated: [] };
+
+  const ranked = [...estimable].sort((a, b) => b.value - a.value);
+  const pairs = ranked.slice(0, -1).map((hi, i) => {
+    const lo = ranked[i + 1]!;
+    const w = welchInterval(
+      hi.observations.map((o) => o.y),
+      lo.observations.map((o) => o.y),
+    );
+    return { hi, lo, w };
+  });
+  const unresolved = pairs.filter((p) => p.w && p.w.includesZero);
+  const halfWidths = estimable.map((m) => (m.stats.ciUpper! - m.stats.ciLower!) / 2);
+  const ns = estimable.map((m) => m.stats.n);
+  const nText = Math.min(...ns) === Math.max(...ns) ? `${Math.min(...ns)}` : `${Math.min(...ns)} to ${Math.max(...ns)}`;
+  const hwText =
+    halfWidths.length === 1 || Math.abs(Math.min(...halfWidths) - Math.max(...halfWidths)) < 1e-12
+      ? `±${fv(ctx, halfWidths[0]!)}`
+      : `from ±${fv(ctx, Math.min(...halfWidths))} to ±${fv(ctx, Math.max(...halfWidths))}`;
+  const pairText = unresolved
+    .slice(0, 2)
+    .map(
+      (p) =>
+        `${p.hi.label} minus ${p.lo.label} is ${fv(ctx, p.w!.difference)}, with a 95% interval from ${fv(ctx, p.w!.lower)} to ${fv(ctx, p.w!.upper)}. That includes zero, so these data do not establish which of the two is larger.`,
+    )
+    .join(' ') + (unresolved.length > 2 ? ` ${plural(unresolved.length - 2, 'more neighbouring pair')} ${unresolved.length - 2 === 1 ? 'is' : 'are'} also unresolved.` : '');
+  const how = [
+    '95% CI of a mean: x̄ ± t(0.975, n − 1) × s / √n',
+    'Difference of neighbouring means (by rank): Welch interval (x̄₁ − x̄₂) ± t(0.975, ν) × √(s₁²/n₁ + s₂²/n₂), ν by Welch–Satterthwaite',
+    ...pairs
+      .filter((p) => p.w)
+      .slice(0, 6)
+      .map((p) => `${p.hi.label} − ${p.lo.label} = ${fp(p.w!.difference)}, 95% interval [${fp(p.w!.lower)}, ${fp(p.w!.upper)}], ν = ${fr(p.w!.df)}`),
+  ];
+  const limits =
+    'Assumes independent observations and roughly normal sampling distributions of the means. Pairs are not adjusted for multiple comparisons. Repeated measurements on the same subjects, clustered samples or survey weights need a different method.';
+  const values = { minN: Math.min(...ns), maxN: Math.max(...ns), unresolvedPairs: unresolved.length, pairs: pairs.length };
+  const markKeys = [...new Set(unresolved.flatMap((p) => [p.hi.key, p.lo.key]))];
+
+  if (spec.interval === 'none') {
+    const alternatives: Alternative[] = [{ label: 'Show means with 95% intervals', patch: { kind: 'dot', interval: 'ci95' } }];
+    if (spec.kind === 'bar') alternatives.push({ label: 'Add 95% intervals to the bars', patch: { interval: 'ci95' } });
+    findings.push(
+      finding({
+        id: 'uncertainty',
+        kind: unresolved.length ? 'consider' : 'note',
+        title: unresolved.length
+          ? `No uncertainty shown, and ${plural(unresolved.length, 'neighbouring pair')} ${unresolved.length === 1 ? 'is' : 'are'} not distinguishable`
+          : 'No uncertainty shown',
+        observed: `Each ${spec.kind === 'bar' ? 'bar' : 'dot'} summarizes ${nText} observations. The 95% confidence intervals of the means are ${hwText}.${pairText ? ` ${pairText}` : ' Every pair of neighbouring groups is separated by more than its uncertainty.'}`,
+        why: 'Without intervals, every difference between bars looks equally certain. Readers then rank groups whose order the data cannot settle.',
+        how,
+        limits,
+        marks: markKeys,
+        alternatives,
+        values,
+        references: [REFS.welch, REFS.cumming],
+      }),
+    );
+    return { findings, notEvaluated: [] };
+  }
+
+  const shownText =
+    spec.interval === 'ci95'
+      ? '95% confidence intervals of the means are shown.'
+      : spec.interval === 'sd'
+        ? 'The error bars show ±1 standard deviation: the spread of the observations, not the uncertainty of the mean. Label them as such.'
+        : 'The error bars show ±1 standard error, roughly a 68% interval for the mean. Label them as such.';
+  findings.push(
+    finding({
+      id: 'uncertainty',
+      kind: 'note',
+      title: spec.interval === 'ci95' ? '95% intervals are shown' : spec.interval === 'sd' ? 'Error bars show the spread, not the uncertainty' : 'Error bars show ±1 standard error',
+      observed: `${shownText}${pairText ? ` ${pairText} Overlap of two intervals is not itself a test; the interval for the difference is.` : ''}`,
+      why: 'Readers interpret error bars differently depending on what they represent, so the caption needs to say which kind they are.',
+      how,
+      limits,
+      marks: markKeys,
+      alternatives: spec.interval === 'ci95' ? [] : [{ label: 'Show 95% intervals instead', patch: { interval: 'ci95' } }],
+      values,
+      references: [REFS.welch, REFS.cumming],
+    }),
+  );
+  return { findings, notEvaluated: [] };
+}

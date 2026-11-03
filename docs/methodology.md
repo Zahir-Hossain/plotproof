@@ -1,0 +1,135 @@
+# Methodology
+
+PlotProof checks a chart against the data behind it. It works from structured data (a CSV file) and a chart specification (the decisions that shape the chart). It does not read chart images.
+
+Every finding reports four things: what was observed, why it may matter, exactly how it was computed (with the actual numbers), and what it does not show. Findings carry one of four labels:
+
+| Label | Meaning |
+|---|---|
+| Discrepancy | A reproducible mismatch between the drawing and the values, such as bar lengths that are not proportional or values the axis does not show. |
+| Consider | A risk that depends on context, such as a ranking the data cannot settle or a summary that depends on one observation. |
+| Note | A property of the data or the chart worth knowing, such as rows left out or how much of the axis the data fill. |
+| Consistent | A check that ran and found nothing. Listed so the scope of the audit is visible. |
+
+A separate **Not evaluated** list states what PlotProof did not or could not check for this chart. PlotProof never labels a chart "misleading", "dishonest" or "wrong". Whether a choice is appropriate depends on context the software does not have.
+
+## The chart model
+
+All checks run on a chart model built from the data and the specification (`src/core/model.ts`). The model holds exactly what will be drawn: the summary value of each mark, its interval, the observations behind it, the final axis range, where bars are anchored, which marks are clipped or hidden, and for line charts the inferred spacing and gaps. Because the renderer draws from the same model, findings describe the chart as rendered, not an approximation of it.
+
+**Axis range.** With the automatic setting, bars always include zero; dots and lines use the extent of what is drawn (values, intervals and, if shown, observations). The range is then rounded outward to readable ticks (d3 `nice`). A user setting replaces either end. On a log axis a floor at or below zero is not possible; the automatic floor is used and the ledger says so.
+
+**Bar anchor.** On a linear axis bars grow from the point of the axis closest to zero, `clamp(0, min, max)`. On a log axis there is no zero, so bars grow from the axis floor.
+
+## Data parsing (`src/core/csv.ts`)
+
+- The first row is the header. Blank names become "Column n"; duplicate names get a suffix. Both produce a warning.
+- The delimiter is detected among comma, semicolon, tab and pipe (Papa Parse).
+- Missing value tokens: empty, `NA`, `N/A`, `n/a`, `na`, `NaN`, `nan`, `null`, `NULL`, `Null`, `None`, `none`, `#N/A`, `.`, `..`.
+- A column is numeric when more than half of its non-missing cells are plain numbers (decimal or scientific notation). Comma thousands separators are accepted in comma files. In semicolon files, commas are read as decimal separators (European convention). The cells that do not parse are counted as **unparseable**, separately from missing, with examples, and they become a finding. Units and symbols (`12%`, `$40`, `<5`) are never guessed.
+- Dates are ISO style only (`YYYY-MM-DD`, `YYYY-MM`), parsed as UTC. Ambiguous formats such as `03/04/2021` are not parsed.
+- Short rows are padded with empty cells and long rows truncated, with line numbers reported.
+- Limits: 25 MB of text, 200,000 rows, 500 columns. Files with no numeric column, one column, or binary content are refused with a reason.
+
+## Statistics (`src/core/stats`)
+
+Implemented in TypeScript from standard published algorithms and checked against SciPy and NumPy (see Validation).
+
+- Sums use Neumaier compensated summation. Sample variance uses the corrected two pass algorithm (denominator n − 1).
+- Quantiles use linear interpolation between order statistics (Hyndman and Fan definition 7, the default in R and NumPy).
+- The Student t distribution uses the regularized incomplete beta function (continued fraction, modified Lentz method) and a Lanczos log gamma. Quantiles are found by bisection on the upper tail probability.
+- 95% confidence interval of a mean: x̄ ± t(0.975, n − 1) × s / √n. Undefined for n < 2.
+- Welch interval for a difference of means: (x̄₁ − x̄₂) ± t(0.975, ν) × √(s₁²/n₁ + s₂²/n₂), with Welch–Satterthwaite degrees of freedom ν.
+- Modified z score: M = 0.6745 × (x − median) / MAD (Iglewicz and Hoaglin 1993). When MAD is zero, M = (x − median) / (1.253314 × MeanAD), as the same authors suggest. Not computed for fewer than 5 observations.
+
+## The checks
+
+### Bar length proportionality (`bar-proportion`)
+
+Applies to bar charts on a linear axis. Bars encode a value by their length, so lengths must be proportional to values. When bars grow from an anchor b ≠ 0, for same sign values the drawn length is |v − b|. Comparing the shortest and longest visible bars:
+
+```
+drawn ratio = (v_max − b) / (v_min − b)
+data ratio  = v_max / v_min
+lie factor  = (drawn ratio − 1) / (data ratio − 1)      (Tufte 1983)
+```
+
+Without clipping this simplifies to `v_min / (v_min − b)`, which equals 1 only when b = 0. All negative values are handled symmetrically. Bars of mixed sign that do not start at zero are a separate discrepancy: bar direction no longer shows sign.
+
+Not applied to dots or lines. Those encode the value by position, and an axis that excludes zero is often the right choice there.
+
+### Hidden or clipped values (`hidden-range`, `clipped-bars`, `hidden-log`)
+
+Marks outside the axis range are not drawn; bars that run past the end are cut off; zero or negative values cannot appear on a log axis. Each is a discrepancy because a reader cannot see that something is absent.
+
+### Vertical zoom (`vertical-zoom`, Note)
+
+For dots and lines whose axis excludes zero, reports the share of the plot height the values fill and their relative spread (largest magnitude / smallest − 1), and how much of the height they would fill with zero included. This is a Note, never a warning.
+
+### Measurement scale (`measurement-scale`)
+
+Whether zero means "none" of the quantity cannot be read from numbers. The user declares it ("Zero means: none of it / nothing special / not stated"). Bars on a scale where zero is arbitrary (°C, calendar years, test scores) get a Consider. If the scale is not stated, the question is listed under Not evaluated.
+
+### Log scale (`log-bars`, `dynamic-range`)
+
+- Bars on a log axis grow from an arbitrary floor. The finding shows the drawn ratio at the current floor and at a floor ten times lower.
+- On a linear axis, positive values spanning three or more orders of magnitude produce a Note with the number of marks in the lowest 5% of the axis, and offer a log axis as an alternative.
+
+### Missing data (`missing-y`, `unparseable-y`, `missing-x`)
+
+Rows without a value are counted and broken down by group (or listed by position for lines). Non numeric entries are a Consider, because entries such as "<5" often mean censored or annotated values and dropping them can bias a summary in one direction.
+
+### Missing periods in a series (`gaps`)
+
+For line charts with a date or numeric x, PlotProof infers the regular step (the most common spacing; calendar months are handled as months). A gap is any step larger than the expected one. Missing positions are reported, distinguishing rows present with an empty value from rows absent from the file. A line drawn across gaps is a Consider; a line broken at gaps is a Note. If spacing is irregular (fewer than 80% of steps are multiples of the typical step), gaps are not evaluated.
+
+### Unusual values and their influence (`outliers`)
+
+- Bars and dots: modified z scores within each group (n ≥ 5). PlotProof then recomputes every summary with the flagged observations removed (or restored, if the chart excludes them) and compares the order of the groups. A change of order is a Consider; otherwise a Note. This is a small metamorphic test in the sense of McNutt, Kindlmann and Correll (2020): perturb the data and see whether the chart's main message survives.
+- Lines: each point's residual from the median of up to two neighbours on each side, then modified z scores of the residuals. If a flagged point extends the automatic axis and the other points fill less than half of its height, it is a Consider.
+
+A flag never means a value is wrong.
+
+### Mean versus median (`mean-median`)
+
+For bar and dot charts of means or medians, compares the order of the groups under both summaries. Any pair that swaps is reported as a Consider.
+
+### Uncertainty and ranking (`uncertainty`, `single-observation`)
+
+For charts of means: n per group, 95% intervals, and a Welch interval for the difference between each pair of neighbouring groups (ranked by value). If the chart shows no intervals and some neighbouring pair's interval includes zero, the order of that pair is not established by the data: Consider. Error bars of ±1 SD or ±1 SE get a Note on what they represent. Groups with one observation are a Consider. Uncertainty for medians, sums and counts is listed under Not evaluated.
+
+Assumptions, stated in the finding: independent observations, roughly normal sampling distribution of the means, no correction for multiple comparisons. Repeated measures, clustered samples and survey weights need other methods.
+
+## Always not evaluated
+
+- Where the data came from and whether they are accurate.
+- Rows, groups or periods left out before the file was made.
+- Title, labels, annotations and colour of the original chart.
+- Causal claims.
+
+## Validation
+
+| What | How | Where |
+|---|---|---|
+| Special functions, t distribution | Compared with SciPy `gammaln`, `betainc`, `t.cdf`, `t.ppf` on grids including small and fractional degrees of freedom; relative tolerance 1e-9 to 1e-12 | `tests/core/stats.test.ts` |
+| Descriptive statistics, intervals | Compared with NumPy and SciPy on six datasets, including a large offset (precision) case | same |
+| Welch interval | Compared with `scipy.stats.ttest_ind(equal_var=False).confidence_interval()` | same |
+| Property tests | t quantile inverts the CDF; variance invariant to offset; outlier flags invariant to positive rescaling | same |
+| CSV parsing | Hand written cases: BOM, semicolons, decimal commas, missing tokens, unparseable entries, blank and duplicate headers, ragged rows, quoted fields, refusals | `tests/core/csv.test.ts` |
+| Checks | Hand computed lie factor (means 50 and 52 from 48 gives 25), agreement with pixel geometry from an independent scale, the closed form v_min / (v_min − b) and unit invariance as a property over random inputs, symmetry for negative values, gap counting, influence on order, mean and median swaps, Welch resolution | `tests/core/checks.test.ts` |
+| Metamorphic | Shuffling row order leaves every finding unchanged | same |
+| Real data | Palmer penguins group statistics and the Chinstrap minus Adelie Welch interval match SciPy | `tests/core/samples.test.ts` |
+| Synthetic samples | Regenerated byte for byte from the seeded generator | same |
+| Workflows | Real browser: specimen, findings, alternatives, editing, keyboard reading, PNG/SVG/Markdown/JSON export, upload of valid and invalid files, mobile overflow, axe accessibility scan | `tests/e2e/workflow.spec.ts` |
+
+Reference values are produced by `scripts/reference/generate_reference.py` and stored in `tests/fixtures/reference.json` together with the NumPy and SciPy versions used.
+
+## References
+
+- Tufte, E. R. (1983). *The Visual Display of Quantitative Information*. Graphics Press.
+- Iglewicz, B., and Hoaglin, D. C. (1993). *How to Detect and Handle Outliers*. ASQC Quality Press.
+- Welch, B. L. (1947). The generalization of "Student's" problem when several different population variances are involved. *Biometrika*, 34(1/2), 28–35.
+- Cumming, G., and Finch, S. (2005). Inference by eye: Confidence intervals and how to read pictures of data. *American Psychologist*, 60(2), 170–180.
+- McNutt, A., Kindlmann, G., and Correll, M. (2020). Surfacing Visualization Mirages. *Proceedings of CHI 2020*. doi:10.1145/3313831.3376420
+- Hyndman, R. J., and Fan, Y. (1996). Sample quantiles in statistical packages. *The American Statistician*, 50(4), 361–365.
+- Abramowitz, M., and Stegun, I. A. (1964). *Handbook of Mathematical Functions*, 26.5.8 and 26.7.1.
