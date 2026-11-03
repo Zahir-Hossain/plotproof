@@ -1,8 +1,10 @@
 name: Deploy demo to GitHub Pages
 
+# Manual only while the repository is private: GitHub Pages is not available
+# for private repositories on a free account. At release, make the repository
+# public, enable Pages (Settings > Pages > Source: GitHub Actions), and add
+# `push: branches: [main]` back here.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
