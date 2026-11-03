@@ -14,6 +14,7 @@ Milestones M0 (foundations) and M1 (vertical slice) are done, and most of M2 (ML
 | `npm run lint` | passed, 0 problems |
 | `npm test` (Vitest: stats against SciPy, CSV parsing, every check, metamorphic, golden samples, report) | 73 of 73 passed |
 | `npm run test:e2e` (Playwright, Chromium: specimen, findings and alternatives, editing, keyboard reading, all four exports, valid and invalid upload, mobile overflow, axe scan on landing and workspace) | 6 of 6 passed |
+| GitHub Actions CI (all of the above on ubuntu-latest, Node 22) | passed on commits 4acc0d4, 191e77e and 5260e5e |
 
 Manual review: screenshots of the landing page, all three examples, a tablet width and a phone width, and an exported comparison PNG were inspected. Problems found and fixed: value labels colliding with the top of the axis, truncated category labels, misaligned chart baselines when a header wraps (fixed with CSS subgrid), slate text at 4.46:1 on paper (darkened to 4.95:1), missing h1 in the workspace, emphasis and hover state leaking into exports.
 
@@ -23,7 +24,6 @@ Manual review: screenshots of the landing page, all three examples, a tablet wid
 - Screen reader use by a person; axe is automated only.
 - Real users. Nobody outside this session has used it.
 - Downloads inside the claude.ai hosted preview (the save capability path is implemented but untested there).
-- CI workflows have not run yet. The repository is private at github.com/Zahir-Hossain/plotproof; check the Actions tab after the next push.
 
 ## Known gaps and decisions still open
 
