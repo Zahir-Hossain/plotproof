@@ -1,4 +1,5 @@
 import { formatPercent, listJoin, plural } from '../format';
+import { maxOf, minOf } from '../stats/descriptive';
 import type { Alternative, Finding, Mark } from '../types';
 import { type CheckContext, type CheckOutput, REFS, finding, fp, fr, fv, pass } from './context';
 
@@ -43,7 +44,7 @@ export function checkBarProportion(ctx: CheckContext): CheckOutput {
           id: 'bar-proportion',
           kind: 'discrepancy',
           title: `Bars start at ${fv(ctx, anchor)}, not zero, and the values have both signs`,
-          observed: `The values range from ${fv(ctx, Math.min(...negatives.map((m) => m.value)))} to ${fv(ctx, Math.max(...positives.map((m) => m.value)))}, but every bar grows from ${fv(ctx, anchor)}. Bar direction no longer shows whether a value is above or below zero.`,
+          observed: `The values range from ${fv(ctx, minOf(negatives.map((m) => m.value)))} to ${fv(ctx, maxOf(positives.map((m) => m.value)))}, but every bar grows from ${fv(ctx, anchor)}. Bar direction no longer shows whether a value is above or below zero.`,
           why: 'Readers take a bar going up as positive and a bar going down as negative. With the bars anchored away from zero, that reading is wrong for some bars.',
           how: [`Bars are drawn from b = ${fp(anchor)}, the point of the axis closest to zero`],
           limits: 'This concerns the drawing only. It says nothing about the data themselves.',
@@ -155,8 +156,8 @@ export function checkLogBars(ctx: CheckContext): CheckOutput {
   const floor = model.yDomain[0];
   const vals = model.marks.filter((m) => m.value > floor).map((m) => m.value);
   if (vals.length < 2) return EMPTY;
-  const lo = Math.min(...vals);
-  const hi = Math.max(...vals);
+  const lo = minOf(vals);
+  const hi = maxOf(vals);
   const ratioAt = (f: number) => Math.log(hi / f) / Math.log(lo / f);
   const now = ratioAt(floor);
   const lower = ratioAt(floor / 10);
@@ -295,8 +296,8 @@ export function checkVerticalZoom(ctx: CheckContext): CheckOutput {
   const [dmin, dmax] = model.yDomain;
   const values = model.marks.filter((m) => m.visibility === 'visible').map((m) => m.value);
   if (values.length < 2) return EMPTY;
-  const lo = Math.min(...values);
-  const hi = Math.max(...values);
+  const lo = minOf(values);
+  const hi = maxOf(values);
   const sameSign = lo > 0 || hi < 0;
   const zeroInside = dmin <= 0 && dmax >= 0;
   if (zeroInside || !sameSign || lo === hi) return EMPTY;
@@ -332,8 +333,8 @@ export function checkDynamicRange(ctx: CheckContext): CheckOutput {
   if (spec.yScale !== 'linear') return EMPTY;
   const values = model.marks.map((m) => m.value).filter((v) => v > 0);
   if (values.length < 3 || values.length !== model.marks.length) return EMPTY;
-  const lo = Math.min(...values);
-  const hi = Math.max(...values);
+  const lo = minOf(values);
+  const hi = maxOf(values);
   const orders = Math.log10(hi / lo);
   if (orders < 3) return EMPTY;
   const [dmin, dmax] = model.yDomain;

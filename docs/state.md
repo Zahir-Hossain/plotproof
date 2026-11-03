@@ -1,10 +1,12 @@
 # Current state and handoff
 
-Last updated 3 November 2026, end of the first working session.
+Last updated 3 November 2026, end of the second working session.
 
 ## Where we are
 
-Milestones M0 (foundations) and M1 (vertical slice) are done, and most of M2 (MLP checks) is in. The full workflow works in a real browser: open an example or upload a CSV, see the chart as specified next to an alternative, read findings with their arithmetic, pick or edit an alternative, and export PNG, SVG and a Markdown or JSON audit report.
+Milestones M0 (foundations) and M1 (vertical slice) are done, and M2 (MLP checks) is done except intervals for medians. The full workflow works in a real browser: open an example or upload a CSV, see the chart as specified next to an alternative, read findings with their arithmetic, pick or edit an alternative, rename columns and set units, export PNG, SVG and a Markdown or JSON audit report, and apply a saved report to restore every decision.
+
+The second session was an audit of the first version. It found and fixed four substantive errors (European decimal parsing, a crash on large series, false alarms in series outlier detection, missed gaps in short series) and two smaller ones; each has a regression test. See CHANGELOG.md.
 
 ## Verified (actually run)
 
@@ -12,15 +14,15 @@ Milestones M0 (foundations) and M1 (vertical slice) are done, and most of M2 (ML
 |---|---|
 | `npm run typecheck` (app; core compiled with no DOM or Node types) | passed |
 | `npm run lint` | passed, 0 problems |
-| `npm test` (Vitest: stats against SciPy, CSV parsing, every check, metamorphic, golden samples, report) | 73 of 73 passed |
-| `npm run test:e2e` (Playwright, Chromium: specimen, findings and alternatives, editing, keyboard reading, all four exports, valid and invalid upload, mobile overflow, axe scan on landing and workspace) | 6 of 6 passed |
-| GitHub Actions CI (all of the above on ubuntu-latest, Node 22) | passed on commits 4acc0d4, 191e77e and 5260e5e |
+| `npm test` (Vitest: stats and normal quantile against SciPy, CSV parsing including European notation, every check, false alarm and 150,000 point scale tests, metamorphic, golden samples, report, restore round trip) | 86 of 86 passed |
+| `npm run test:e2e` locally (Playwright, Chromium: specimen, findings and alternatives, editing, rendered bar heights against reported ratios, names and units, report restore, keyboard reading, all four exports, valid and invalid upload, phone layout, axe scan) | 9 of 9 passed |
+| GitHub Actions CI | see the Actions tab; this session adds Firefox and WebKit to the browser tests |
 
-Manual review: screenshots of the landing page, all three examples, a tablet width and a phone width, and an exported comparison PNG were inspected. Problems found and fixed: value labels colliding with the top of the axis, truncated category labels, misaligned chart baselines when a header wraps (fixed with CSS subgrid), slate text at 4.46:1 on paper (darkened to 4.95:1), missing h1 in the workspace, emphasis and hover state leaking into exports.
+Manual review: screenshots of the landing page, all three examples, dot charts with intervals and table views, the export menu, label editing, 1100 px, tablet and phone widths, and an exported comparison PNG were inspected. Problems found and fixed: value labels colliding with the top of the axis, truncated category labels, misaligned chart baselines when a header wraps (fixed with CSS subgrid), slate text at 4.46:1 on paper (darkened to 4.95:1), missing h1 in the workspace, emphasis and hover state leaking into exports.
 
 ## Not verified yet
 
-- Safari and Firefox (only Chromium has been run).
+- Safari on macOS and iOS. CI runs WebKit on Linux, which is close but not identical.
 - Screen reader use by a person; axe is automated only.
 - Real users. Nobody outside this session has used it.
 - Downloads inside the claude.ai hosted preview (the save capability path is implemented but untested there).
@@ -28,23 +30,22 @@ Manual review: screenshots of the landing page, all three examples, a tablet wid
 ## Known gaps and decisions still open
 
 - **Dark theme** not built (design calls for a deliberately selected one, not an inversion).
-- **Decision bar on phones** takes a full screen; should collapse into a disclosure.
-- **Medians**: no interval for medians yet (listed under Not evaluated).
+- **Medians**: no interval for medians yet (listed under Not evaluated; a Note appears if intervals are requested).
 - **Multi series charts** (colour by group) not supported; single series only.
 - **Histograms and binning** check not built.
 - **Time window sensitivity** (does the trend survive a different start date?) not built.
-- **Variable labels and units** for uploaded files default to the column name with no unit; there is no UI to edit them yet.
-- **Restore from report**: a JSON report cannot yet be loaded back to reproduce the state.
+- **Units are free text**; there is no unit conversion or validation.
 - **Name**: "PlotProof" is free of established products, but about ten small GitHub repos use it. Founder to confirm.
-- **Repository**: github.com/Zahir-Hossain/plotproof, private for now. Making it public (and turning on GitHub Pages) is the founder's call at release.
+- **Repository**: github.com/Zahir-Hossain/plotproof, private for now. Demo hosting options while private: docs/deployment.md.
 
 ## Next milestones
 
-1. **M2 finish**: unit and label editing for uploads, median intervals (order statistic method), restore state from a JSON report.
-2. **M3 design polish**: dark theme, collapsible decision bar on phones, report print styles, Firefox and Safari pass.
-3. **M4 validation**: three to five real users (a researcher, a journalist, a student) doing a think aloud session on their own data; record findings in this file.
-4. **M5 release**: public repository, GitHub Pages demo (workflow ready in `.github/workflows/pages.yml`), v0.1.0 tag and release notes.
-5. **Later**: Vega-Lite spec import, `@plotproof/core` package and command line tool for CI, histogram binning, time window sensitivity, multi series.
+1. **Human review**: the founder uses the hosted preview on his own data and records anything confusing or wrong in this file.
+2. **M3 design polish**: dark theme, report print styles, Safari on a Mac.
+3. **M4 validation**: three to five real users (a researcher, a journalist, a student) doing a think aloud session on their own data, ideally on a Cloudflare Pages preview (docs/deployment.md).
+4. **M2 remainder**: distribution free intervals for medians.
+5. **M5 release**: public repository, GitHub Pages demo, v0.1.0 tag and release notes.
+6. **Later**: Vega-Lite spec import, `@plotproof/core` package and command line tool for CI, histogram binning, time window sensitivity, multi series.
 
 ## How to continue in a fresh session
 

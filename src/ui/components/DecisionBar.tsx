@@ -11,7 +11,7 @@ interface Props {
   differs: ReadonlySet<keyof ChartSpec>;
   onEditing: (e: Editing) => void;
   onChange: (patch: Partial<ChartSpec>) => void;
-  onMeasurement: (column: string, m: Measurement) => void;
+  onMeta: (column: string, patch: Partial<VariableMeta>) => void;
 }
 
 function Segmented<T extends string>({
@@ -126,11 +126,55 @@ function AxisInput({ label, value, onCommit, changed }: { label: string; value: 
   );
 }
 
-export function DecisionBar({ spec, dataset, meta, editing, differs, onEditing, onChange, onMeasurement }: Props) {
+/** Text field that commits on blur or Enter. The parent remounts it (via key) when the value changes. */
+function TextField({ label, value, onCommit, width, placeholder, maxLength }: { label: string; value: string; onCommit: (v: string) => void; width: number; placeholder?: string; maxLength: number }) {
+  const id = useId();
+  const [text, setText] = useState(value);
+  const commit = () => {
+    const t = text.trim();
+    if (t !== value) onCommit(t);
+  };
+  return (
+    <div className="control">
+      <label htmlFor={id}>{label}</label>
+      <input
+        id={id}
+        type="text"
+        value={text}
+        maxLength={maxLength}
+        placeholder={placeholder}
+        style={{ width }}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') commit();
+          if (e.key === 'Escape') setText(value);
+        }}
+      />
+    </div>
+  );
+}
+
+const KIND_WORD = { bar: 'Bars', dot: 'Dots', line: 'Line' } as const;
+
+export function DecisionBar({ spec, dataset, meta, editing, differs, onEditing, onChange, onMeta }: Props) {
+  // On phones the controls fold behind a one line summary; on wider screens they are always shown.
+  const [open, setOpen] = useState(false);
+  const [labelsOpen, setLabelsOpen] = useState(false);
+  const bodyId = useId();
   const numeric = dataset.columns.filter((c) => c.type === 'number');
   const ch = (k: keyof ChartSpec) => editing === 'alternative' && differs.has(k);
   const isLine = spec.kind === 'line';
   const yMeta = meta[spec.y];
+  const xMeta = meta[spec.x];
+  const summary = [
+    editing === 'alternative' ? 'Editing the alternative' : 'Editing as specified',
+    `${KIND_WORD[spec.kind]}, ${spec.aggregate} of ${yMeta?.label ?? spec.y} by ${xMeta?.label ?? spec.x}`,
+    spec.yMin !== null ? `axis from ${spec.yMin}` : null,
+    spec.yScale === 'log' ? 'log scale' : null,
+  ]
+    .filter(Boolean)
+    .join(', ');
   const colLabel = (name: string) => {
     const m = meta[name];
     return m && m.label.toLowerCase() !== name.toLowerCase() && m.label.toLowerCase().replace(/\s+/g, '_') !== name.toLowerCase()
@@ -139,7 +183,12 @@ export function DecisionBar({ spec, dataset, meta, editing, differs, onEditing, 
   };
 
   return (
-    <section className={`decisions${editing === 'alternative' ? ' is-alt' : ''}`} aria-label="Chart decisions">
+    <section className={`decisions${editing === 'alternative' ? ' is-alt' : ''}${open ? ' is-open' : ''}`} aria-label="Chart decisions">
+      <button type="button" className="decisions-toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(!open)}>
+        <span className="decisions-toggle-label">Chart decisions</span>
+        <span className="decisions-toggle-summary">{summary}</span>
+      </button>
+      <div className="decisions-body" id={bodyId}>
       <div className="decisions-target">
         <Segmented<Editing>
           label="Editing"
@@ -180,7 +229,7 @@ export function DecisionBar({ spec, dataset, meta, editing, differs, onEditing, 
         <Select<Measurement>
           label="Zero means"
           value={yMeta?.measurement ?? 'unknown'}
-          onChange={(m) => onMeasurement(spec.y, m)}
+          onChange={(m) => onMeta(spec.y, { measurement: m })}
           options={[
             { value: 'ratio', label: 'None of it' },
             { value: 'interval', label: 'Nothing special' },
@@ -274,6 +323,23 @@ export function DecisionBar({ spec, dataset, meta, editing, differs, onEditing, 
             </label>
           </div>
         )}
+        <div className="control">
+          <span className="control-label" aria-hidden="true">
+            Names and units
+          </span>
+          <button type="button" className="button small" aria-expanded={labelsOpen} onClick={() => setLabelsOpen(!labelsOpen)}>
+            {labelsOpen ? 'Done' : 'Edit'}
+          </button>
+        </div>
+      </div>
+      {labelsOpen && (
+        <div className="decisions-group decisions-labels" role="group" aria-label="Names and units, used in charts, findings and reports">
+          <TextField key={`yl-${spec.y}-${yMeta?.label}`} label={`Name for ${spec.y}`} value={yMeta?.label ?? spec.y} maxLength={120} width={180} onCommit={(v) => onMeta(spec.y, { label: v || spec.y })} />
+          <TextField key={`yu-${spec.y}-${yMeta?.unit}`} label="Unit" value={yMeta?.unit ?? ''} placeholder="none" maxLength={40} width={90} onCommit={(v) => onMeta(spec.y, { unit: v })} />
+          <TextField key={`xl-${spec.x}-${xMeta?.label}`} label={`Name for ${spec.x}`} value={xMeta?.label ?? spec.x} maxLength={120} width={180} onCommit={(v) => onMeta(spec.x, { label: v || spec.x })} />
+          <p className="decisions-hint">Names and units apply to both charts, the findings and exports.</p>
+        </div>
+      )}
       </div>
     </section>
   );

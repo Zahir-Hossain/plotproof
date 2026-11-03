@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.0-dev, second session (3 November 2026)
+
+Fixed (found in an audit of the first version):
+
+- Semicolon separated files read `0.125` as 125. Decimal notation is now decided per column from its own cells, also for tab and pipe separated files, with a warning when values like `1.234` could be read either way.
+- A line chart with 150,000 points crashed (a spread into `Math.min` overflowed the call stack). Replaced with loops; a 150,000 point test runs within a time budget.
+- Series outlier detection flagged the curvature of smooth, noise free curves and would flag dozens of points in long noisy series. It now scales residuals by the larger of two robust noise estimates and raises the threshold for long series (3.5 up to about 100 points, z(1 − 0.025/n) beyond).
+- Short series with one missing day or week were treated as irregular, so the gap was not reported. Regularity now needs 80% of spacings to be multiples of the step and half to equal it.
+- An interval setting on a chart of medians, sums or counts had no visible effect; a Note now says so.
+- Value labels were drawn for bars the axis cannot show.
+
+Added:
+
+- Names and units editing for the plotted columns.
+- Apply a saved report: restores every decision from a JSON audit report, with a warning if the data file differs.
+- On phones the decision bar folds behind a one line summary.
+- Dot charts get a baseline rule; charts stay side by side down to about 300 px each.
+- Browser tests in Firefox and WebKit on CI; a test that rendered bar heights reproduce the reported ratios; a normal quantile checked against SciPy.
+- docs/deployment.md: hosting a demo while the repository is private.
+
 ## 0.1.0-dev (unreleased)
 
 First working version.

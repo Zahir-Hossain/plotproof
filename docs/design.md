@@ -39,4 +39,4 @@ Every chart is focusable and readable with the arrow keys, with values announced
 
 ## Not yet done
 
-A deliberately designed dark theme, a collapsible decision bar for phones, and print styles for the audit report.
+A deliberately designed dark theme and print styles for the audit report. (The decision bar now folds behind a summary on phones.)

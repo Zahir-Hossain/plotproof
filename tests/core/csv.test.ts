@@ -56,6 +56,32 @@ describe('parseCsv validation', () => {
     expect(issues.some((i) => i.code === 'number-format')).toBe(true);
   });
 
+  // Regression: 0.125 in a semicolon file was once read as 125.
+  it('keeps dot decimals in semicolon files', () => {
+    const { dataset, issues } = parseCsv('g;v\na;0.125\nb;0.250\nc;1.5\n', 'dots.csv');
+    expect(dataset!.columns[1]!.values).toEqual([0.125, 0.25, 1.5]);
+    expect(issues.filter((i) => i.code.startsWith('number-format'))).toEqual([]);
+  });
+
+  it('decides decimal notation per column', () => {
+    const text = 'g;eu;us\na;1.234,5;0.5\nb;2,25;1234.75\n';
+    const { dataset } = parseCsv(text, 'mixed.csv');
+    expect(dataset!.columns[1]!.values).toEqual([1234.5, 2.25]);
+    expect(dataset!.columns[2]!.values).toEqual([0.5, 1234.75]);
+  });
+
+  it('reads decimal commas in tab separated files', () => {
+    const { dataset } = parseCsv('g\tv\na\t3,5\nb\t4,25\n', 'tabs.tsv');
+    expect(dataset!.delimiter).toBe('\t');
+    expect(dataset!.columns[1]!.values).toEqual([3.5, 4.25]);
+  });
+
+  it('warns when dots could be decimals or thousands', () => {
+    const { dataset, issues } = parseCsv('g;v\na;1.234\nb;2.500\n', 'ambiguous.csv');
+    expect(dataset!.columns[1]!.values).toEqual([1.234, 2.5]);
+    expect(issues.find((i) => i.code === 'number-format-ambiguous')!.level).toBe('warning');
+  });
+
   it('counts missing tokens and unparseable entries separately', () => {
     const text = 'g,v\na,1\na,NA\nb,\nb,<5\nc,3\nc,4\nc,5\nd,6\nd,7\nd,8\n';
     const { dataset, issues } = parseCsv(text, 'm.csv');

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import { scaleLinear } from 'd3-scale';
 import { analyze } from '../../src/core/analyze';
-import { buildModel } from '../../src/core/model';
+import { buildModel, spikeThreshold } from '../../src/core/model';
 import type { Analysis, ChartSpec } from '../../src/core/types';
 import { dataset, groupsCsv, meta, spec } from './helpers';
 
@@ -163,6 +163,17 @@ describe('missing values and gaps', () => {
     expect(run(irregular, { x: 'x', y: 'v', kind: 'line' }).notEvaluated.some((n) => n.id === 'gaps')).toBe(true);
   });
 
+  it('finds one missing day or week in a short series', () => {
+    const daily = 'd,v\n2020-01-01,1\n2020-01-02,2\n2020-01-04,5\n2020-01-05,4\n';
+    const a = run(daily, { x: 'd', y: 'v', kind: 'line', gaps: 'connect' });
+    expect(a.model.regularity).toMatchObject({ unit: 'day', step: 1 });
+    expect(byId(a, 'gaps')!.values).toMatchObject({ missing: 1, gaps: 1 });
+    const weekly = 'd,v\n2020-01-06,1\n2020-01-13,3\n2020-01-27,2\n2020-02-03,5\n2020-02-10,4\n';
+    const w = run(weekly, { x: 'd', y: 'v', kind: 'line', gaps: 'connect' });
+    expect(w.model.regularity).toMatchObject({ label: 'week' });
+    expect(byId(w, 'gaps')!.observed).toContain('20 Jan 2020');
+  });
+
   it('reports missing values per group', () => {
     const csv = 'g,v\nA,1\nA,NA\nA,3\nB,4\nB,5\n';
     const f = byId(run(csv, { x: 'g', y: 'v' }), 'missing-y')!;
@@ -207,6 +218,42 @@ describe('outliers and influence', () => {
   });
 });
 
+describe('false alarms in series', () => {
+  // A seeded generator keeps these tests deterministic.
+  function rng(seed: number) {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  it('keeps the textbook threshold for short series and raises it for long ones', () => {
+    expect(spikeThreshold(72)).toBe(3.5);
+    expect(spikeThreshold(150_000)).toBeCloseTo(5.1036, 3);
+  });
+
+  it('does not flag the curvature of a smooth, noise free curve', () => {
+    const lines = ['t,v', ...Array.from({ length: 5000 }, (_, i) => `${i},${100 + 10 * Math.sin(i / 50)}`)];
+    expect(byId(run(lines.join('\n'), { x: 't', y: 'v', kind: 'line' }), 'outliers')!.kind).toBe('pass');
+  });
+
+  it('rarely flags pure Gaussian noise, even in a long series', () => {
+    const r = rng(42);
+    const lines = ['t,v'];
+    for (let i = 0; i < 20_000; i++) {
+      const u = 1 - r();
+      const z = Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * r());
+      lines.push(`${i},${50 + z}`);
+    }
+    const f = byId(run(lines.join('\n'), { x: 't', y: 'v', kind: 'line' }), 'outliers')!;
+    expect(f.kind === 'pass' ? 0 : (f.values.flagged as number)).toBeLessThanOrEqual(1);
+  });
+});
+
 describe('mean versus median', () => {
   it('detects groups whose order flips', () => {
     const a = run(groupsCsv({ A: [1, 1, 1, 1, 30], B: [3, 3, 3, 3, 3] }), { x: 'g', y: 'v' });
@@ -229,9 +276,28 @@ describe('uncertainty', () => {
     const a = run(groupsCsv({ A: [10], B: [11, 12] }), { x: 'g', y: 'v' });
     expect(byId(a, 'single-observation')!.kind).toBe('consider');
   });
+  it('says when an interval setting has no effect', () => {
+    const a = run(groupsCsv({ A: [1, 2, 3], B: [4, 5, 6] }), { x: 'g', y: 'v', aggregate: 'median', interval: 'ci95' });
+    expect(byId(a, 'interval-ignored')!.kind).toBe('note');
+  });
+
   it('explains what SD error bars show', () => {
     const a = run(groupsCsv({ A: [10, 12, 11], B: [20, 21, 22] }), { x: 'g', y: 'v', interval: 'sd' });
     expect(byId(a, 'uncertainty')!.title).toContain('spread');
+  });
+});
+
+describe('scale', () => {
+  // Regression: spreading 150,000 values into Math.min overflowed the call stack.
+  it('analyzes a 150,000 point line within a time budget', () => {
+    const rows = ['t,v'];
+    for (let i = 0; i < 150_000; i++) rows.push(`${i},${100 + 10 * Math.sin(i / 50) + (i === 70_000 ? 500 : 0)}`);
+    const t0 = performance.now();
+    const a = run(rows.join('\n'), { x: 't', y: 'v', kind: 'line' });
+    const ms = performance.now() - t0;
+    expect(a.model.marks.length).toBe(150_000);
+    expect(byId(a, 'outliers')!.values.flagged).toBe(1);
+    expect(ms).toBeLessThan(5000);
   });
 });
 

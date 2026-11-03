@@ -50,6 +50,57 @@ test('workspace: finding, alternative, edit, and the finding resolves', async ({
   expect(violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')).toEqual([]);
 });
 
+test('the drawn bars match the finding: rendered heights give the reported ratios', async ({ page }) => {
+  await page.goto('/?example=penguins');
+  const heights = async (chart: string) =>
+    page.getByRole('group', { name: new RegExp(chart) }).evaluate((svg) =>
+      [...svg.querySelectorAll('path[data-emphasis]')].map((p) => (p as SVGPathElement).getBBox().height),
+    );
+  await expect(page.locator('aside.findings')).toContainText('drawn 7.85 times');
+  // The axis animates when a chart changes; poll until the geometry settles.
+  const ratio = async (chart: string) => {
+    const [a, g] = await heights(chart);
+    return g! / a!;
+  };
+  await expect.poll(() => ratio('Chart as specified')).toBeCloseTo(7.854, 2);
+  await expect.poll(() => ratio('Alternative chart')).toBeCloseTo(1.372, 2);
+});
+
+test('names and units: edits reach charts and findings', async ({ page }) => {
+  await page.goto('/?example=reaction');
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  const name = page.getByRole('textbox', { name: 'Name for rt_ms' });
+  await name.fill('Response time');
+  await name.press('Enter');
+  await expect(page.locator('#spec-title + p')).toHaveText('Response time by Condition');
+  const unit = page.getByRole('textbox', { name: 'Unit' });
+  await unit.fill('s');
+  await unit.press('Enter');
+  await expect(page.locator('aside.findings')).toContainText('Bars start at 350 s, not zero');
+});
+
+test('reproducibility: a saved report restores every decision', async ({ page }) => {
+  await page.goto('/?example=penguins');
+  await page.locator('aside.findings').getByRole('button', { name: 'Compare: Keep the range, show dots with 95% intervals' }).click();
+  await page.getByRole('button', { name: 'Export' }).click();
+  const [download] = await Promise.all([page.waitForEvent('download'), page.locator('[data-export="report-json"]').click()]);
+  const reportPath = (await download.path())!;
+
+  // Change things, then apply the report.
+  const from = page.getByRole('textbox', { name: 'Axis from' });
+  await from.fill('');
+  await from.press('Enter');
+  await expect(page.getByRole('textbox', { name: 'Axis from' })).toHaveValue('');
+  await page.locator('input[accept=".json,application/json"]').setInputFiles({ name: 'penguins-audit.json', mimeType: 'application/json', buffer: readFileSync(reportPath) });
+  await expect(page.locator('.notices')).toContainText('Applied the decisions from "penguins-audit.json"');
+  await expect(page.getByRole('textbox', { name: 'Axis from' })).toHaveValue('3500');
+  await expect(page.locator('#alt-title + p')).toHaveText('Keep the range, show dots with 95% intervals');
+
+  // Something that is not a report is refused with a reason.
+  await page.locator('input[accept=".json,application/json"]').setInputFiles({ name: 'other.json', mimeType: 'application/json', buffer: Buffer.from('{"hello":1}') });
+  await expect(page.locator('.notices')).toContainText('not a PlotProof audit report');
+});
+
 test('workspace: keyboard reading of chart values', async ({ page }) => {
   await page.goto('/?example=penguins');
   const chart = page.getByRole('group', { name: /Chart as specified/ });
@@ -106,7 +157,7 @@ test('upload: a valid file loads and its problems are reported; an invalid file 
   await expect(page.getByRole('alert')).toContainText('No column contains numbers');
 });
 
-test('mobile: no horizontal overflow on landing or workspace', async ({ browser }) => {
+test('mobile: no horizontal overflow, and the decisions fold away', async ({ browser }) => {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   for (const url of ['/', '/?example=clinic']) {
     await page.goto(url);
@@ -114,5 +165,12 @@ test('mobile: no horizontal overflow on landing or workspace', async ({ browser 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow, url).toBeLessThanOrEqual(0);
   }
+  const toggle = page.getByRole('button', { name: /Chart decisions/ });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('textbox', { name: 'Axis from' })).toBeHidden();
+  await toggle.click();
+  await expect(page.getByRole('textbox', { name: 'Axis from' })).toBeVisible();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
   await page.close();
 });

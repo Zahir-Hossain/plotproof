@@ -132,7 +132,7 @@ export function checkGaps(ctx: CheckContext): CheckOutput {
   const reg = model.regularity;
   const totalMissing = model.gaps.reduce((acc, g) => acc + g.missingCount, 0);
   const how = [
-    `Expected step: ${reg.label} (the most common spacing between consecutive values of ${ctx.xLabel})`,
+    `Expected step: ${reg.label} (the median spacing between consecutive values of ${ctx.xLabel})`,
     'A gap is any step larger than the expected one',
   ];
   if (totalMissing === 0) {

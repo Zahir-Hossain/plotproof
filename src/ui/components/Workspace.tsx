@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type Dispatch } from 'react';
 import { analyze } from '../../core/analyze';
 import { SpecError } from '../../core/model';
 import { buildReport, reportToMarkdown } from '../../core/report';
+import { restoreFromReport } from '../../core/restore';
 import { diffSpecs } from '../../core/spec';
 import type { Analysis, ChartSpec, FindingKind, VariableMeta } from '../../core/types';
 import type { Action, AppState } from '../state';
@@ -63,6 +64,39 @@ export function Workspace({ state, dispatch }: { state: AppState; dispatch: Disp
   const specSvg = useRef<SVGSVGElement>(null);
   const altSvg = useRef<SVGSVGElement>(null);
   const [tables, setTables] = useState(false);
+  const reportInput = useRef<HTMLInputElement>(null);
+
+  const applyReport = async (file: File) => {
+    if (file.size > 5_000_000) {
+      dispatch({ type: 'notices', notices: [{ level: 'error', code: 'report', message: 'That file is too large to be a PlotProof report.' }] });
+      return;
+    }
+    let json: unknown;
+    try {
+      json = JSON.parse(await file.text());
+    } catch {
+      dispatch({ type: 'notices', notices: [{ level: 'error', code: 'report', message: `"${file.name}" is not valid JSON.` }] });
+      return;
+    }
+    const result = restoreFromReport(json, data.dataset, data.sha256);
+    if (!result.ok) {
+      dispatch({ type: 'notices', notices: [{ level: 'error', code: 'report', message: result.error }] });
+      return;
+    }
+    const r = result.state;
+    dispatch({
+      type: 'restore',
+      spec: r.spec,
+      alternative: r.alternative,
+      alternativeLabel: r.alternativeLabel,
+      y: r.y,
+      xLabel: r.xLabel,
+      notices: [
+        { level: 'info', code: 'report', message: `Applied the decisions from "${file.name}".` },
+        ...r.warnings.map((w) => ({ level: w.includes('different file') ? ('warning' as const) : ('info' as const), code: 'report', message: w })),
+      ],
+    });
+  };
 
   // While the user has not picked an alternative, follow the most important finding.
   useEffect(() => {
@@ -75,7 +109,8 @@ export function Workspace({ state, dispatch }: { state: AppState; dispatch: Disp
   const differs = useMemo(() => new Set(diffSpecs(spec, alt)), [spec, alt]);
   const focused = main.analysis?.findings.find((f) => f.id === state.focus);
   const highlight = focused && focused.marks.length ? new Set(focused.marks) : null;
-  const twoUp = gridWidth >= 760;
+  // Side by side is the point of the tool, so keep two columns down to about 300 px per chart.
+  const twoUp = gridWidth >= 620;
   const chartW = Math.floor(twoUp ? (gridWidth - 20) / 2 : gridWidth);
   const chartH = twoUp ? 360 : 300;
   const metaFor = (s: ChartSpec): ChartMeta => ({
@@ -199,6 +234,22 @@ export function Workspace({ state, dispatch }: { state: AppState; dispatch: Disp
           <button type="button" className="button" onClick={() => dispatch({ type: 'home' })}>
             Change data
           </button>
+          <button type="button" className="button" onClick={() => reportInput.current?.click()}>
+            Apply a saved report
+          </button>
+          <input
+            ref={reportInput}
+            type="file"
+            accept=".json,application/json"
+            className="visually-hidden"
+            tabIndex={-1}
+            aria-label="Choose a PlotProof audit report (JSON)"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void applyReport(f);
+              e.target.value = '';
+            }}
+          />
           <ExportMenu items={exportItems} />
         </div>
       </header>
@@ -211,8 +262,23 @@ export function Workspace({ state, dispatch }: { state: AppState; dispatch: Disp
         differs={differs}
         onEditing={(editing) => dispatch({ type: 'editing', editing })}
         onChange={(patch) => dispatch({ type: 'edit', patch })}
-        onMeasurement={(column, measurement) => dispatch({ type: 'measurement', column, measurement })}
+        onMeta={(column, patch) => dispatch({ type: 'meta', column, patch })}
       />
+
+      {state.notices.length > 0 && (
+        <div className="notices" role="status">
+          <ul>
+            {state.notices.map((n, i) => (
+              <li key={i} className={`level-${n.level}`}>
+                {n.message}
+              </li>
+            ))}
+          </ul>
+          <button type="button" className="link-button" onClick={() => dispatch({ type: 'notices', notices: [] })}>
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <main className="workbench">
         <div className="charts-column">

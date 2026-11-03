@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import reference from '../fixtures/reference.json';
 import { analyze } from '../../src/core/analyze';
 import { buildReport, reportToMarkdown } from '../../src/core/report';
+import { restoreFromReport } from '../../src/core/restore';
 import { SAMPLES } from '../../src/app/samples';
 import { parseCsv } from '../../src/core/csv';
 import type { Analysis } from '../../src/core/types';
@@ -113,5 +114,46 @@ describe('audit report', () => {
     expect(md).toContain('## Not evaluated');
     expect(md).toContain('Lie factor');
     expect(md).not.toContain('—');
+  });
+});
+
+describe('restore from a report', () => {
+  const s = SAMPLES[0]!;
+  const { dataset } = parseCsv(s.csv, s.file);
+  const y = { label: 'Body mass', unit: 'g', measurement: 'ratio' as const };
+  const altSpec = { ...s.spec, kind: 'dot' as const, interval: 'ci95' as const };
+  const report = buildReport({
+    toolVersion: 'test',
+    generatedAt: '2026-01-01T00:00:00.000Z',
+    dataset: { name: s.file, source: s.source, sha256: 'aaa', rows: dataset!.rowCount, columns: [], issues: [] },
+    y,
+    xLabel: 'Species',
+    specified: { spec: s.spec, analysis: analyze(dataset!, s.spec, { y, xLabel: 'Species' }) },
+    alternative: { spec: altSpec, analysis: analyze(dataset!, altSpec, { y, xLabel: 'Species' }), label: 'Dots with intervals' },
+  });
+
+  it('round trips every decision through JSON', () => {
+    const r = restoreFromReport(JSON.parse(JSON.stringify(report)), dataset!, 'aaa');
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.state.spec).toEqual(s.spec);
+    expect(r.state.alternative).toEqual(altSpec);
+    expect(r.state.alternativeLabel).toBe('Dots with intervals');
+    expect(r.state.y).toEqual(y);
+    expect(r.state.warnings.some((w) => w.includes('different file'))).toBe(false);
+  });
+
+  it('warns when the file differs, and refuses what it cannot apply', () => {
+    const r = restoreFromReport(JSON.parse(JSON.stringify(report)), dataset!, 'bbb');
+    expect(r.ok && r.state.warnings[0]).toContain('different file');
+    expect(restoreFromReport({ schema: 'other' }, dataset!, 'aaa').ok).toBe(false);
+    const wrongColumn = JSON.parse(JSON.stringify(report));
+    wrongColumn.specified.spec.y = 'height_cm';
+    const bad = restoreFromReport(wrongColumn, dataset!, 'aaa');
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.error).toContain('height_cm');
+    const badValue = JSON.parse(JSON.stringify(report));
+    badValue.alternative.spec.yMin = 'zero';
+    expect(restoreFromReport(badValue, dataset!, 'aaa').ok).toBe(false);
   });
 });

@@ -457,13 +457,75 @@ span.wordmark {
 /* Decision bar */
 
 .decisions {
+  padding: 10px var(--gutter) 12px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--surface);
+}
+
+.decisions-body {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 14px 0;
-  padding: 10px var(--gutter) 12px;
+}
+
+.decisions-toggle {
+  display: none;
+}
+
+.decisions-labels {
+  flex-basis: 100%;
+  margin-top: 2px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+  border-left: 0;
+}
+
+.decisions-hint {
+  align-self: center;
+  max-width: 34ch;
+  color: var(--slate);
+  font-size: var(--t-xs);
+}
+
+.button.small {
+  height: 30px;
+  padding: 0 11px;
+  font-size: var(--t-sm);
+}
+
+.notices {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 10px var(--gutter);
   border-bottom: 1px solid var(--hairline);
-  background: var(--surface);
+  background: var(--white);
+  font-size: var(--t-sm);
+}
+
+.notices ul {
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notices li {
+  padding-left: 12px;
+  border-left: 3px solid var(--slate);
+}
+
+.notices li + li {
+  margin-top: 4px;
+}
+
+.notices .level-warning {
+  border-left-color: var(--ochre);
+}
+
+.notices .level-error {
+  border-left-color: var(--oxblood);
 }
 
 .decisions.is-alt {
@@ -1239,8 +1301,59 @@ pre.how {
     border-left: 0;
   }
 
-  .decisions {
+  .decisions-body {
     gap: 14px 16px;
+  }
+
+  .decisions-toggle {
+    display: grid;
+    gap: 2px;
+    width: 100%;
+    padding: 2px 0;
+    border: 0;
+    background: none;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .decisions-toggle-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--t-sm);
+    font-weight: 680;
+  }
+
+  .decisions-toggle-label::after {
+    content: '';
+    width: 7px;
+    height: 7px;
+    margin-left: auto;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: rotate(45deg) translateY(-2px);
+  }
+
+  .decisions.is-open .decisions-toggle-label::after {
+    transform: rotate(225deg) translateY(-1px);
+  }
+
+  .decisions-toggle-summary {
+    color: var(--slate);
+    font-size: var(--t-xs);
+  }
+
+  .decisions:not(.is-open) .decisions-body {
+    display: none;
+  }
+
+  .decisions.is-open .decisions-body {
+    margin-top: 12px;
+  }
+
+  .decisions-labels {
+    border-top: 0;
+    padding-top: 0;
   }
 
   .example {

@@ -1,5 +1,5 @@
-import { aggregateValue } from '../model';
-import { mean, median, standardDeviation, sum } from '../stats/descriptive';
+import { aggregateValue, spikeThreshold } from '../model';
+import { maxOf, mean, median, minOf, standardDeviation, sum } from '../stats/descriptive';
 import { meanInterval, welchInterval } from '../stats/intervals';
 import { MIN_OBSERVATIONS_FOR_OUTLIERS } from '../stats/robust';
 import { formatPercent, listJoin, plural } from '../format';
@@ -141,8 +141,9 @@ function checkLineOutliers(ctx: CheckContext): CheckOutput {
     };
   }
   const how = [
-    'Residual of each point from the median of up to two neighbours on each side',
-    'Modified z score of the residuals; flagged when |M| > 3.5 (Iglewicz and Hoaglin 1993)',
+    'Residual r = value − median of up to two neighbours on each side',
+    'Scale = larger of 1.4826 × MAD(r) and 1.4826 × MAD(successive differences) / √2',
+    `Flagged when |r − median(r)| / scale > ${fr(spikeThreshold(all.length))} (3.5, raised for long series to keep false flags rare)`,
   ];
   const flagged = all.filter((m) => m.flagged);
   if (flagged.length === 0) {
@@ -150,8 +151,8 @@ function checkLineOutliers(ctx: CheckContext): CheckOutput {
   }
   const excluding = spec.outliers === 'exclude';
   const rest = all.filter((m) => !m.flagged).map((m) => m.value);
-  const restLo = Math.min(...rest);
-  const restHi = Math.max(...rest);
+  const restLo = minOf(rest);
+  const restHi = maxOf(rest);
   const [dmin, dmax] = model.yDomain;
   const occupancyNow = (restHi - restLo) / (dmax - dmin);
   const flaggedSetsAxis =
@@ -240,13 +241,27 @@ export function checkMeanMedian(ctx: CheckContext): CheckOutput {
 export function checkUncertainty(ctx: CheckContext): CheckOutput {
   const { spec, model } = ctx;
   if (spec.kind === 'line' || model.marks.length === 0) return EMPTY;
-  if (spec.aggregate === 'median') {
-    return { findings: [], notEvaluated: [{ id: 'uncertainty', title: 'Uncertainty of the medians', reason: 'Intervals for medians are not computed in this version.' }] };
-  }
-  if (spec.aggregate === 'sum' || spec.aggregate === 'count') {
+  if (spec.aggregate !== 'mean') {
+    // An interval setting has no effect unless the chart shows means; say so rather than ignore it.
+    const ignored: Finding[] =
+      spec.interval !== 'none'
+        ? [
+            finding({
+              id: 'interval-ignored',
+              kind: 'note',
+              title: `No intervals are drawn: they are computed for means only, and this chart shows ${spec.aggregate}s`,
+              how: [`Intervals setting: ${spec.interval}; summary: ${spec.aggregate}`],
+              alternatives: [{ label: 'Show means with 95% intervals', patch: { aggregate: 'mean', interval: 'ci95' } }],
+            }),
+          ]
+        : [];
+    const reason =
+      spec.aggregate === 'median'
+        ? 'Intervals for medians are not computed in this version.'
+        : 'Uncertainty for sums and counts depends on how the data were collected, which the file does not say.';
     return {
-      findings: [],
-      notEvaluated: [{ id: 'uncertainty', title: `Uncertainty of the ${spec.aggregate}s`, reason: 'Uncertainty for sums and counts depends on how the data were collected, which the file does not say.' }],
+      findings: ignored,
+      notEvaluated: [{ id: 'uncertainty', title: `Uncertainty of the ${spec.aggregate}s`, reason }],
     };
   }
   const marks = model.marks;
@@ -283,11 +298,11 @@ export function checkUncertainty(ctx: CheckContext): CheckOutput {
   const unresolved = pairs.filter((p) => p.w && p.w.includesZero);
   const halfWidths = estimable.map((m) => (m.stats.ciUpper! - m.stats.ciLower!) / 2);
   const ns = estimable.map((m) => m.stats.n);
-  const nText = Math.min(...ns) === Math.max(...ns) ? `${Math.min(...ns)}` : `${Math.min(...ns)} to ${Math.max(...ns)}`;
+  const nText = minOf(ns) === maxOf(ns) ? `${minOf(ns)}` : `${minOf(ns)} to ${maxOf(ns)}`;
   const hwText =
-    halfWidths.length === 1 || Math.abs(Math.min(...halfWidths) - Math.max(...halfWidths)) < 1e-12
+    halfWidths.length === 1 || Math.abs(minOf(halfWidths) - maxOf(halfWidths)) < 1e-12
       ? `±${fv(ctx, halfWidths[0]!)}`
-      : `from ±${fv(ctx, Math.min(...halfWidths))} to ±${fv(ctx, Math.max(...halfWidths))}`;
+      : `from ±${fv(ctx, minOf(halfWidths))} to ±${fv(ctx, maxOf(halfWidths))}`;
   const pairText = unresolved
     .slice(0, 2)
     .map(
@@ -305,7 +320,7 @@ export function checkUncertainty(ctx: CheckContext): CheckOutput {
   ];
   const limits =
     'Assumes independent observations and roughly normal sampling distributions of the means. Pairs are not adjusted for multiple comparisons. Repeated measurements on the same subjects, clustered samples or survey weights need a different method.';
-  const values = { minN: Math.min(...ns), maxN: Math.max(...ns), unresolvedPairs: unresolved.length, pairs: pairs.length };
+  const values = { minN: minOf(ns), maxN: maxOf(ns), unresolvedPairs: unresolved.length, pairs: pairs.length };
   const markKeys = [...new Set(unresolved.flatMap((p) => [p.hi.key, p.lo.key]))];
 
   if (spec.interval === 'none') {

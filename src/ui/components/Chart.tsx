@@ -4,6 +4,7 @@ import { line as d3line } from 'd3-shape';
 import { format as d3format } from 'd3-format';
 import { ticksFor } from '../../core/model';
 import { formatValue } from '../../core/format';
+import { maxOf, minOf } from '../../core/stats/descriptive';
 import type { ChartModel, Mark } from '../../core/types';
 import { theme } from '../theme';
 import { useAnimatedPair, usePrefersReducedMotion } from '../lib/hooks';
@@ -108,8 +109,8 @@ export function Chart({ model, meta, width, height, highlight, annotations, labe
   if (spec.kind === 'line') {
     if (positional) {
       const xs = marks.map((m) => m.x as number);
-      const lo = Math.min(...xs);
-      const hi = Math.max(...xs);
+      const lo = minOf(xs);
+      const hi = maxOf(xs);
       if (model.xType === 'date') {
         const sx = scaleUtc().domain([new Date(lo), new Date(hi === lo ? lo + 1 : hi)]).range([0, innerW]);
         xOf = (m) => sx(new Date(m.x as number));
@@ -339,7 +340,9 @@ export function Chart({ model, meta, width, height, highlight, annotations, labe
           {/* Value labels on bar caps and above dots */}
           {showValueLabels &&
             marks.map((m, i) => {
-              if (m.visibility === 'nonpositive-log' || !Number.isFinite(m.value)) return null;
+              // Marks the axis cannot show get the off axis marker instead of a label.
+              if (m.visibility === 'nonpositive-log' || m.visibility === 'outside-low' || m.visibility === 'outside-high') return null;
+              if (!Number.isFinite(m.value)) return null;
               const top = m.interval ? Math.max(m.interval[1], m.value) : m.value;
               // Labels may sit in the margin above the plot, never on top of the axis title.
               const yy = Math.max(-MARGIN.top + 26, yc(top) - (m.interval ? 9 : 7));
@@ -378,7 +381,7 @@ export function Chart({ model, meta, width, height, highlight, annotations, labe
               {t.label}
             </text>
           ))}
-          {spec.kind === 'line' && (
+          {spec.kind !== 'bar' && (
             <line x1={0} x2={innerW} y1={innerH} y2={innerH} stroke={theme.ruleStrong} strokeWidth={1} shapeRendering="crispEdges" />
           )}
 

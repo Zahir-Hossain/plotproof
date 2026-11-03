@@ -100,6 +100,11 @@ def main():
         for p in [0.0005, 0.001, 0.025, 0.1, 0.4, 0.5, 0.6, 0.9, 0.95, 0.975, 0.99, 0.995, 0.9995]:
             t_ppf.append({"p": p, "df": df, "value": finite(stats.t.ppf(p, df))})
 
+    normal_ppf = [
+        {"p": p, "value": float(stats.norm.ppf(p))}
+        for p in [0.9, 0.975, 0.995, 1 - 0.025 / 72, 1 - 0.025 / 1000, 1 - 0.025 / 150000, 1 - 0.025 / 1e7]
+    ]
+
     descriptive = [
         descriptive_case("small integers", [3, 1, 4, 1, 5, 9, 2, 6]),
         descriptive_case("normal n=40", rng.normal(100.0, 15.0, 40)),
@@ -145,6 +150,7 @@ def main():
         "incompleteBeta": inc_beta,
         "studentTCdf": t_cdf,
         "studentTQuantile": t_ppf,
+        "normalQuantile": normal_ppf,
         "descriptive": descriptive,
         "welch": welch,
         "penguins": penguins,

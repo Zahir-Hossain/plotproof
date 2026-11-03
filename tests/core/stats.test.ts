@@ -3,6 +3,7 @@ import fc from 'fast-check';
 import reference from '../fixtures/reference.json';
 import {
   logGamma,
+  normalQuantile,
   regularizedIncompleteBeta,
   studentTCdf,
   studentTQuantile,
@@ -46,6 +47,10 @@ describe('special functions match SciPy', () => {
 
   it('Student t quantile', () => {
     for (const c of reference.studentTQuantile) close(studentTQuantile(c.p, c.df), parseNumber(c.value), 1e-9, 1e-12);
+  });
+
+  it('normal quantile (used for thresholds)', () => {
+    for (const c of reference.normalQuantile) close(normalQuantile(c.p), c.value, 1e-8, 1e-12);
   });
 
   it('t quantile and CDF are inverse functions', () => {

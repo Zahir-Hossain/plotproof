@@ -26,9 +26,9 @@ jobs:
         run: npm test
       - name: Build
         run: npx vite build
-      - name: Install Chromium for browser tests
-        run: npx playwright install --with-deps chromium
-      - name: Browser workflow and accessibility tests
+      - name: Install Chromium, Firefox and WebKit for browser tests
+        run: npx playwright install --with-deps chromium firefox webkit
+      - name: Browser workflow and accessibility tests (three engines)
         run: npm run test:e2e
       - uses: actions/upload-artifact@v4
         if: failure()

@@ -37,8 +37,10 @@ const TYPE_THRESHOLD = 0.5;
 
 const PLAIN_NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 const COMMA_THOUSANDS = /^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/;
-const DECIMAL_COMMA = /^[+-]?\d+(?:\.\d{3})*,\d+$|^[+-]?\d{1,3}(?:\.\d{3})+$/;
-const ISO_DATE = /^(\d{4})[-/](\d{2})(?:[-/](\d{2}))?$/;
+/** 3,75 or 1.234,5: a comma that can only be a decimal separator. */
+const DECIMAL_COMMA = /^[+-]?\d+(?:\.\d{3})*,\d+$/;
+/** 1.234 or 12.500.000: dots that could be thousands separators (first group has no leading zero). */
+const DOT_THOUSANDS = /^[+-]?[1-9]\d{0,2}(?:\.\d{3})+$/;
 
 export interface NumberParse {
   value: number | null;
@@ -46,22 +48,60 @@ export interface NumberParse {
   format: 'plain' | 'thousands' | 'decimal-comma' | null;
 }
 
+/**
+ * Read one cell as a number.
+ * decimalComma: the column uses European notation (comma for decimals,
+ * dots for thousands). Decided per column by decimalConvention(), never per cell.
+ */
 export function parseNumberCell(raw: string, decimalComma: boolean): NumberParse {
   const s = raw.trim();
-  if (PLAIN_NUMBER.test(s) && !(decimalComma && /^\d{1,3}\.\d{3}$/.test(s))) {
+  const fail: NumberParse = { value: null, format: null };
+  if (decimalComma) {
+    if (/^[+-]?\d+$/.test(s)) return { value: Number(s), format: 'plain' };
+    if (DECIMAL_COMMA.test(s) || DOT_THOUSANDS.test(s)) {
+      const v = Number(s.replace(/\./g, '').replace(',', '.'));
+      return Number.isFinite(v) ? { value: v, format: 'decimal-comma' } : fail;
+    }
+    return fail;
+  }
+  if (PLAIN_NUMBER.test(s)) {
     const v = Number(s);
-    return Number.isFinite(v) ? { value: v, format: 'plain' } : { value: null, format: null };
+    return Number.isFinite(v) ? { value: v, format: 'plain' } : fail;
   }
-  if (!decimalComma && COMMA_THOUSANDS.test(s)) {
+  if (COMMA_THOUSANDS.test(s)) {
     const v = Number(s.replace(/,/g, ''));
-    return Number.isFinite(v) ? { value: v, format: 'thousands' } : { value: null, format: null };
+    return Number.isFinite(v) ? { value: v, format: 'thousands' } : fail;
   }
-  if (decimalComma && DECIMAL_COMMA.test(s)) {
-    const v = Number(s.replace(/\./g, '').replace(',', '.'));
-    return Number.isFinite(v) ? { value: v, format: 'decimal-comma' } : { value: null, format: null };
-  }
-  return { value: null, format: null };
+  return fail;
 }
+
+export interface DecimalConvention {
+  decimalComma: boolean;
+  /** Cells such as 1.234 that could be read either way, when no other cell settles it. */
+  ambiguous: number;
+}
+
+/**
+ * Decide, for one column of a file not separated by commas, whether commas are
+ * decimal separators. A cell like 3,75 settles it one way and a cell like
+ * 0.125 or 2.5 the other. If nothing settles it, dots are read as decimal
+ * points and the ambiguous cells are counted so the user can be warned.
+ */
+export function decimalConvention(cells: readonly string[]): DecimalConvention {
+  let commaCells = 0;
+  let dotCells = 0;
+  let ambiguous = 0;
+  for (const raw of cells) {
+    const s = raw.trim();
+    if (DECIMAL_COMMA.test(s)) commaCells++;
+    else if (DOT_THOUSANDS.test(s)) ambiguous++;
+    else if (PLAIN_NUMBER.test(s) && s.includes('.')) dotCells++;
+  }
+  if (commaCells > 0 && dotCells === 0) return { decimalComma: true, ambiguous: 0 };
+  return { decimalComma: false, ambiguous: commaCells === 0 && dotCells === 0 ? ambiguous : 0 };
+}
+
+const ISO_DATE = /^(\d{4})[-/](\d{2})(?:[-/](\d{2}))?$/;
 
 export interface DateParse {
   value: number | null;
@@ -88,7 +128,9 @@ function isMissing(raw: string): boolean {
   return MISSING_TOKENS.has(raw.trim());
 }
 
-function profileColumn(name: string, index: number, cells: string[], decimalComma: boolean): ColumnProfile {
+function profileColumn(name: string, index: number, cells: string[], commaFree: boolean): ColumnProfile {
+  const convention = commaFree ? decimalConvention(cells) : { decimalComma: false, ambiguous: 0 };
+  const decimalComma = convention.decimalComma;
   let missing = 0;
   let numberCount = 0;
   let dateCount = 0;
@@ -157,8 +199,11 @@ function profileColumn(name: string, index: number, cells: string[], decimalComm
   if (granularity) profile.dateGranularity = granularity;
   if (type === 'number' && formats.size > 0) {
     profile.numberFormatNote = formats.has('decimal-comma')
-      ? 'Commas were read as decimal separators.'
+      ? 'Commas were read as decimal separators and dots as thousands separators.'
       : 'Commas were read as thousands separators.';
+  }
+  if (type === 'number' && convention.ambiguous > 0) {
+    profile.numberFormatNote = `${convention.ambiguous} ${convention.ambiguous === 1 ? 'value such as' : 'values such as'} "${cells.find((c) => /\./.test(c.trim()))?.trim() ?? ''}" could use a dot for decimals or for thousands. They were read with the dot as a decimal point. If the file uses European notation, check these values.`;
   }
   return profile;
 }
@@ -251,14 +296,20 @@ export function parseCsv(text: string, name: string): ParseResult {
     issues.push({ level: 'warning', code: 'long-rows', message: `${longLines.length} row${longLines.length === 1 ? ' has' : 's have'} more cells than the header (line ${describeLines(longLines)}). The extra cells are ignored.` });
   }
 
-  const decimalComma = delimiter === ';';
-  const columns = names.map((n, j) => profileColumn(n, j, grid.map((r) => r[j]!), decimalComma));
+  // In files not separated by commas (semicolons, tabs, pipes) a comma inside a
+  // cell may be a decimal separator; that is decided per column.
+  const commaFree = delimiter !== ',';
+  const columns = names.map((n, j) => profileColumn(n, j, grid.map((r) => r[j]!), commaFree));
+  const decimalComma = columns.some((c) => c.numberFormatNote?.startsWith('Commas were read as decimal'));
 
   if (!columns.some((c) => c.type === 'number')) {
     return fail('no-numbers', 'No column contains numbers, so there is nothing to put on a value axis. Check for units or symbols inside the cells (for example "12%" or "$40").');
   }
   for (const c of columns) {
-    if (c.numberFormatNote) issues.push({ level: 'info', code: 'number-format', message: `${c.name}: ${c.numberFormatNote}` });
+    if (c.numberFormatNote) {
+      const ambiguous = c.numberFormatNote.includes('could use a dot');
+      issues.push({ level: ambiguous ? 'warning' : 'info', code: ambiguous ? 'number-format-ambiguous' : 'number-format', message: `${c.name}: ${c.numberFormatNote}` });
+    }
     if (c.unparseable > 0) {
       issues.push({
         level: 'warning',

@@ -26,7 +26,8 @@ All checks run on a chart model built from the data and the specification (`src/
 - The first row is the header. Blank names become "Column n"; duplicate names get a suffix. Both produce a warning.
 - The delimiter is detected among comma, semicolon, tab and pipe (Papa Parse).
 - Missing value tokens: empty, `NA`, `N/A`, `n/a`, `na`, `NaN`, `nan`, `null`, `NULL`, `Null`, `None`, `none`, `#N/A`, `.`, `..`.
-- A column is numeric when more than half of its non-missing cells are plain numbers (decimal or scientific notation). Comma thousands separators are accepted in comma files. In semicolon files, commas are read as decimal separators (European convention). The cells that do not parse are counted as **unparseable**, separately from missing, with examples, and they become a finding. Units and symbols (`12%`, `$40`, `<5`) are never guessed.
+- A column is numeric when more than half of its non-missing cells are plain numbers (decimal or scientific notation). Comma thousands separators (`1,234.5`) are accepted.
+- In files separated by semicolons, tabs or pipes, each column's decimal notation is decided from its own cells: a cell such as `3,75` means commas are decimals (and dots thousands, as in `1.234,5`); a cell such as `0.125` or `2.5` means dots are decimals. If only cells like `1.234` appear, which could be either, dots are read as decimal points and a warning names the column. The cells that do not parse are counted as **unparseable**, separately from missing, with examples, and they become a finding. Units and symbols (`12%`, `$40`, `<5`) are never guessed.
 - Dates are ISO style only (`YYYY-MM-DD`, `YYYY-MM`), parsed as UTC. Ambiguous formats such as `03/04/2021` are not parsed.
 - Short rows are padded with empty cells and long rows truncated, with line numbers reported.
 - Limits: 25 MB of text, 200,000 rows, 500 columns. Files with no numeric column, one column, or binary content are refused with a reason.
@@ -41,6 +42,7 @@ Implemented in TypeScript from standard published algorithms and checked against
 - 95% confidence interval of a mean: x̄ ± t(0.975, n − 1) × s / √n. Undefined for n < 2.
 - Welch interval for a difference of means: (x̄₁ − x̄₂) ± t(0.975, ν) × √(s₁²/n₁ + s₂²/n₂), with Welch–Satterthwaite degrees of freedom ν.
 - Modified z score: M = 0.6745 × (x − median) / MAD (Iglewicz and Hoaglin 1993). When MAD is zero, M = (x − median) / (1.253314 × MeanAD), as the same authors suggest. Not computed for fewer than 5 observations.
+- Standard normal quantile (used only for the series threshold): Acklam's rational approximation, relative error below 1.2e-9.
 
 ## The checks
 
@@ -81,12 +83,12 @@ Rows without a value are counted and broken down by group (or listed by position
 
 ### Missing periods in a series (`gaps`)
 
-For line charts with a date or numeric x, PlotProof infers the regular step (the most common spacing; calendar months are handled as months). A gap is any step larger than the expected one. Missing positions are reported, distinguishing rows present with an empty value from rows absent from the file. A line drawn across gaps is a Consider; a line broken at gaps is a Note. If spacing is irregular (fewer than 80% of steps are multiples of the typical step), gaps are not evaluated.
+For line charts with a date or numeric x, PlotProof infers the regular step: the median spacing between consecutive points, with calendar months handled as months. The series counts as regular when at least 80% of spacings are whole multiples of the step and at least half equal it exactly. A gap is any step larger than the expected one. Missing positions are reported, distinguishing rows present with an empty value from rows absent from the file. A line drawn across gaps is a Consider; a line broken at gaps is a Note. Otherwise spacing is treated as irregular and gaps are not evaluated.
 
 ### Unusual values and their influence (`outliers`)
 
 - Bars and dots: modified z scores within each group (n ≥ 5). PlotProof then recomputes every summary with the flagged observations removed (or restored, if the chart excludes them) and compares the order of the groups. A change of order is a Consider; otherwise a Note. This is a small metamorphic test in the sense of McNutt, Kindlmann and Correll (2020): perturb the data and see whether the chart's main message survives.
-- Lines: each point's residual from the median of up to two neighbours on each side, then modified z scores of the residuals. If a flagged point extends the automatic axis and the other points fill less than half of its height, it is a Consider.
+- Lines: each point's residual r from the median of up to two neighbours on each side. Residuals are scaled by the larger of two robust noise estimates, 1.4826 × MAD(r) and 1.4826 × MAD(successive differences) / √2; the second stops smooth, noise free series (simulation output, for example) from flagging their own curvature. A point is flagged when its scaled residual exceeds 3.5, raised for long series to z(1 − 0.025 / n) so that the chance of any false flag in Gaussian noise stays near 5% (3.5 up to about 100 points, 5.1 at 150,000). If a flagged point extends the automatic axis and the other points fill less than half of its height, it is a Consider.
 
 A flag never means a value is wrong.
 
@@ -111,12 +113,13 @@ Assumptions, stated in the finding: independent observations, roughly normal sam
 
 | What | How | Where |
 |---|---|---|
-| Special functions, t distribution | Compared with SciPy `gammaln`, `betainc`, `t.cdf`, `t.ppf` on grids including small and fractional degrees of freedom; relative tolerance 1e-9 to 1e-12 | `tests/core/stats.test.ts` |
+| Special functions, t and normal distributions | Compared with SciPy `gammaln`, `betainc`, `t.cdf`, `t.ppf`, `norm.ppf` on grids including small and fractional degrees of freedom; relative tolerance 1e-8 to 1e-12 | `tests/core/stats.test.ts` |
 | Descriptive statistics, intervals | Compared with NumPy and SciPy on six datasets, including a large offset (precision) case | same |
 | Welch interval | Compared with `scipy.stats.ttest_ind(equal_var=False).confidence_interval()` | same |
 | Property tests | t quantile inverts the CDF; variance invariant to offset; outlier flags invariant to positive rescaling | same |
 | CSV parsing | Hand written cases: BOM, semicolons, decimal commas, missing tokens, unparseable entries, blank and duplicate headers, ragged rows, quoted fields, refusals | `tests/core/csv.test.ts` |
 | Checks | Hand computed lie factor (means 50 and 52 from 48 gives 25), agreement with pixel geometry from an independent scale, the closed form v_min / (v_min − b) and unit invariance as a property over random inputs, symmetry for negative values, gap counting, influence on order, mean and median swaps, Welch resolution | `tests/core/checks.test.ts` |
+| False alarms | No flags on a smooth noise free curve; at most one on 20,000 points of seeded Gaussian noise; exactly one on a 150,000 point series with one spike, within a time budget | same |
 | Metamorphic | Shuffling row order leaves every finding unchanged | same |
 | Real data | Palmer penguins group statistics and the Chinstrap minus Adelie Welch interval match SciPy | `tests/core/samples.test.ts` |
 | Synthetic samples | Regenerated byte for byte from the seeded generator | same |
@@ -133,3 +136,4 @@ Reference values are produced by `scripts/reference/generate_reference.py` and s
 - McNutt, A., Kindlmann, G., and Correll, M. (2020). Surfacing Visualization Mirages. *Proceedings of CHI 2020*. doi:10.1145/3313831.3376420
 - Hyndman, R. J., and Fan, Y. (1996). Sample quantiles in statistical packages. *The American Statistician*, 50(4), 361–365.
 - Abramowitz, M., and Stegun, I. A. (1964). *Handbook of Mathematical Functions*, 26.5.8 and 26.7.1.
+- Acklam, P. J. (2003). An algorithm for computing the inverse normal cumulative distribution function. Technical note.

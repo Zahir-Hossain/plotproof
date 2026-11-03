@@ -1,5 +1,6 @@
 import { scaleLinear, scaleLog } from 'd3-scale';
-import { extent, mean, median, standardDeviation, sum } from './stats/descriptive';
+import { extent, mean, median, medianAbsoluteDeviation, standardDeviation, sum } from './stats/descriptive';
+import { normalQuantile } from './stats/distributions';
 import { meanInterval } from './stats/intervals';
 import { MIN_OBSERVATIONS_FOR_OUTLIERS, MODIFIED_Z_THRESHOLD, modifiedZScores } from './stats/robust';
 import { formatDate } from './format';
@@ -92,8 +93,10 @@ function medianOf(xs: number[]): number {
 
 /**
  * Infer whether x positions follow a regular step, so that missing positions
- * can be counted. Returns null when spacing is irregular or there are too few
- * points to tell.
+ * can be counted. The step is the median spacing. The series counts as regular
+ * when at least 80% of spacings are whole multiples of the step and at least
+ * half equal it exactly. Returns null when spacing is irregular or there are
+ * too few points to tell.
  */
 export function detectRegularity(positions: number[], col: ColumnProfile): Regularity | null {
   if (positions.length < 3) return null;
@@ -107,13 +110,16 @@ export function detectRegularity(positions: number[], col: ColumnProfile): Regul
       const diffs = idx.slice(1).map((m, i) => m - idx[i]!);
       const step = medianOf(diffs);
       if (!(step >= 1) || !Number.isInteger(step)) return null;
-      const regular = diffs.filter((d) => d % step === 0).length / diffs.length >= 0.8;
-      if (!regular) return null;
+      const multiples = diffs.filter((d) => d % step === 0).length / diffs.length;
+      const exact = diffs.filter((d) => d === step).length / diffs.length;
+      if (multiples < 0.8 || exact < 0.5) return null;
       if (step === 12) return { unit: 'year', step: 1, label: 'year' };
       return { unit: 'month', step, label: step === 1 ? 'month' : `${step} months` };
     }
+    if (!(medianDays >= 1) || !Number.isInteger(medianDays)) return null;
     const exact = dayDiffs.filter((d) => d === medianDays).length / dayDiffs.length;
-    if (!(medianDays >= 1) || exact < 0.8) return null;
+    const multiples = dayDiffs.filter((d) => d % medianDays === 0).length / dayDiffs.length;
+    if (multiples < 0.8 || exact < 0.5) return null;
     if (medianDays === 1) return { unit: 'day', step: 1, label: 'day' };
     if (medianDays === 7) return { unit: 'day', step: 7, label: 'week' };
     return { unit: 'day', step: medianDays, label: `${medianDays} days` };
@@ -126,7 +132,7 @@ export function detectRegularity(positions: number[], col: ColumnProfile): Regul
     return k >= 1 && Math.abs(d - k * step) <= 1e-9 * Math.max(1, Math.abs(step) * k);
   });
   if (multiples.length / diffs.length < 0.8) return null;
-  if (diffs.filter((d) => Math.abs(d - step) <= 1e-9 * Math.max(1, step)).length / diffs.length < 0.6) return null;
+  if (diffs.filter((d) => Math.abs(d - step) <= 1e-9 * Math.max(1, step)).length / diffs.length < 0.5) return null;
   return { unit: 'number', step, label: `step of ${step}` };
 }
 
@@ -176,10 +182,24 @@ function computeGaps(marks: Mark[], reg: Regularity | null, col: ColumnProfile, 
 }
 
 /**
- * Flag line points that depart from their neighbours: residual from the median
- * of up to two neighbours on each side, then modified z scores of the residuals.
+ * Threshold for flagging a point in a series of n points: the Iglewicz and
+ * Hoaglin value 3.5, raised for long series so that the chance of any false
+ * flag in Gaussian noise stays near 5% (a Bonferroni style adjustment,
+ * z at 1 - 0.025 / n). For n up to about 100 it is 3.5.
  */
-function flagSpikes(values: number[]): number[] {
+export function spikeThreshold(n: number): number {
+  return Math.max(MODIFIED_Z_THRESHOLD, normalQuantile(1 - 0.025 / Math.max(1, n)));
+}
+
+/**
+ * Scores for line points that depart from their neighbours. Each point's
+ * residual is its distance from the median of up to two neighbours on each
+ * side. The residuals are scaled by the larger of two robust noise estimates:
+ * the MAD of the residuals, and the MAD of successive differences divided by
+ * the square root of 2. The second keeps smooth, noise free series (model
+ * output, for example) from flagging their own curvature.
+ */
+export function spikeScores(values: number[]): number[] {
   if (values.length < 7) return values.map(() => 0);
   const residuals = values.map((v, i) => {
     const neighbours: number[] = [];
@@ -188,7 +208,11 @@ function flagSpikes(values: number[]): number[] {
     }
     return v - median(neighbours);
   });
-  return modifiedZScores(residuals).scores;
+  const diffs = values.slice(1).map((v, i) => v - values[i]!);
+  const centre = median(residuals);
+  const scale = Math.max(1.4826 * medianAbsoluteDeviation(residuals), (1.4826 * medianAbsoluteDeviation(diffs)) / Math.SQRT2);
+  if (!(scale > 0)) return values.map(() => 0);
+  return residuals.map((r) => (r - centre) / scale);
 }
 
 interface DomainResult {
@@ -359,9 +383,10 @@ export function buildModel(dataset: Dataset, spec: ChartSpec): ChartModel {
   const removed: Mark[] = [];
   let flaggedCount = 0;
   if (isLine) {
-    const scores = flagSpikes(marks.map((m) => m.value));
+    const scores = spikeScores(marks.map((m) => m.value));
+    const threshold = spikeThreshold(marks.length);
     marks.forEach((m, i) => {
-      m.flagged = Math.abs(scores[i]!) > MODIFIED_Z_THRESHOLD;
+      m.flagged = Math.abs(scores[i]!) > threshold;
       if (m.flagged) flaggedCount++;
     });
     if (spec.outliers === 'exclude') {

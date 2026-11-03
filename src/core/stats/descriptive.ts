@@ -87,6 +87,20 @@ export function meanAbsoluteDeviationFromMedian(values: readonly number[]): numb
   return mean(values.map((v) => Math.abs(v - m)));
 }
 
+/** Smallest value, by loop: safe for arrays too long to spread into Math.min. */
+export function minOf(values: readonly number[]): number {
+  let lo = Infinity;
+  for (const v of values) if (v < lo) lo = v;
+  return lo;
+}
+
+/** Largest value, by loop: safe for arrays too long to spread into Math.max. */
+export function maxOf(values: readonly number[]): number {
+  let hi = -Infinity;
+  for (const v of values) if (v > hi) hi = v;
+  return hi;
+}
+
 export function extent(values: readonly number[]): [number, number] | null {
   if (values.length === 0) return null;
   let lo = Infinity;

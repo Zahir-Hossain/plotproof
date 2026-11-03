@@ -1,4 +1,4 @@
-import type { ChartSpec, DataIssue, Measurement } from '../core/types';
+import type { ChartSpec, DataIssue, VariableMeta } from '../core/types';
 import type { LoadedData } from './lib/data';
 
 export type Editing = 'specified' | 'alternative';
@@ -16,6 +16,8 @@ export interface AppState {
   editing: Editing;
   annotations: boolean;
   loadIssues: DataIssue[];
+  /** Messages shown in the workspace, for example after applying a saved report. */
+  notices: DataIssue[];
   busy: boolean;
 }
 
@@ -30,6 +32,7 @@ export const initialState: AppState = {
   editing: 'specified',
   annotations: true,
   loadIssues: [],
+  notices: [],
   busy: false,
 };
 
@@ -43,7 +46,17 @@ export type Action =
   | { type: 'focus'; id: string | null }
   | { type: 'editing'; editing: Editing }
   | { type: 'annotations'; on: boolean }
-  | { type: 'measurement'; column: string; measurement: Measurement }
+  | { type: 'meta'; column: string; patch: Partial<VariableMeta> }
+  | {
+      type: 'restore';
+      spec: ChartSpec;
+      alternative: ChartSpec;
+      alternativeLabel: string;
+      y: VariableMeta;
+      xLabel: string;
+      notices: DataIssue[];
+    }
+  | { type: 'notices'; notices: DataIssue[] }
   | { type: 'home' };
 
 /** Remove patch keys that the specified chart already has, so the ledger shows real differences only. */
@@ -71,6 +84,7 @@ export function reducer(state: AppState, action: Action): AppState {
         focus: null,
         editing: 'specified',
         loadIssues: action.issues,
+        notices: [],
         busy: false,
       };
     case 'load-failed':
@@ -102,12 +116,33 @@ export function reducer(state: AppState, action: Action): AppState {
       return { ...state, editing: action.editing };
     case 'annotations':
       return { ...state, annotations: action.on };
-    case 'measurement': {
+    case 'meta': {
       if (!state.data) return state;
       const meta = { ...state.data.meta };
-      meta[action.column] = { ...meta[action.column]!, measurement: action.measurement };
+      const current = meta[action.column] ?? { label: action.column, unit: '', measurement: 'unknown' as const };
+      meta[action.column] = { ...current, ...action.patch };
       return { ...state, data: { ...state.data, meta } };
     }
+    case 'restore': {
+      if (!state.data) return state;
+      const meta = { ...state.data.meta };
+      meta[action.spec.y] = action.y;
+      const x = meta[action.spec.x] ?? { label: action.spec.x, unit: '', measurement: 'unknown' as const };
+      meta[action.spec.x] = { ...x, label: action.xLabel };
+      return {
+        ...state,
+        data: { ...state.data, meta },
+        spec: action.spec,
+        altPatch: prune(action.spec, action.alternative),
+        altLabel: action.alternativeLabel,
+        altMode: 'chosen',
+        focus: null,
+        editing: 'specified',
+        notices: action.notices,
+      };
+    }
+    case 'notices':
+      return { ...state, notices: action.notices };
     case 'home':
       return { ...state, screen: 'landing', loadIssues: [] };
   }

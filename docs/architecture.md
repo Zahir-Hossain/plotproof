@@ -13,6 +13,7 @@ src/
     checks/        one module per family of checks
     stats/         descriptive statistics, t distribution, intervals, robust scores
     report.ts      audit report as JSON and Markdown
+    restore.ts     validates a JSON report and rebuilds its decisions
     spec.ts        the chart specification and its labels
     format.ts      number and date formatting for findings
   app/samples.ts   example datasets and their provenance
