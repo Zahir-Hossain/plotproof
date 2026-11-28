@@ -155,7 +155,20 @@ export function checkLogBars(ctx: CheckContext): CheckOutput {
   if (spec.kind !== 'bar' || spec.yScale !== 'log') return EMPTY;
   const floor = model.yDomain[0];
   const vals = model.marks.filter((m) => m.value > floor).map((m) => m.value);
-  if (vals.length < 2) return EMPTY;
+  if (vals.length < 2) {
+    // Bars on a log axis still grow from an arbitrary floor, but with fewer
+    // than two drawn bars there is no length ratio to show it with.
+    return {
+      findings: [],
+      notEvaluated: [
+        {
+          id: 'log-bars',
+          title: 'How much the logarithmic floor changes the bar lengths',
+          reason: `Fewer than two bars rise above the axis floor (${fv(ctx, floor)}), so there are no two lengths to compare.`,
+        },
+      ],
+    };
+  }
   const lo = minOf(vals);
   const hi = maxOf(vals);
   const ratioAt = (f: number) => Math.log(hi / f) / Math.log(lo / f);
@@ -332,7 +345,25 @@ export function checkDynamicRange(ctx: CheckContext): CheckOutput {
   const { spec, model } = ctx;
   if (spec.yScale !== 'linear') return EMPTY;
   const values = model.marks.map((m) => m.value).filter((v) => v > 0);
-  if (values.length < 3 || values.length !== model.marks.length) return EMPTY;
+  if (values.length < 3) return EMPTY;
+  // The span is a ratio, so it needs every mark to be positive. When some are
+  // not, say so: the values can still span orders of magnitude, and a silent
+  // skip is indistinguishable from "checked and nothing to report".
+  if (values.length !== model.marks.length) {
+    const nonPositive = model.marks.length - values.length;
+    const span = Math.log10(maxOf(values) / minOf(values));
+    if (span < 3) return EMPTY;
+    return {
+      findings: [],
+      notEvaluated: [
+        {
+          id: 'dynamic-range',
+          title: 'Whether a wide range of values is compressed on this axis',
+          reason: `The positive values span ${fr(span)} orders of magnitude, but ${plural(nonPositive, 'mark')} ${nonPositive === 1 ? 'is' : 'are'} zero or negative, so the span is a ratio that cannot be formed. A logarithmic axis cannot show those marks either.`,
+        },
+      ],
+    };
+  }
   const lo = minOf(values);
   const hi = maxOf(values);
   const orders = Math.log10(hi / lo);

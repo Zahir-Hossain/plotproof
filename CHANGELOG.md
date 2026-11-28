@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.1.0-dev, fourth session (29 November 2026)
+
+A validation pass against section 6 of the studio brief, written up in the
+project's `plotproof/validation.md`, with an adversarial attempt to produce
+false alarms on honest data and to make the checks miss something real.
+
+Fixed:
+
+- **Two checks skipped silently.** `dynamic-range` returned nothing when any
+  mark was zero or negative, even though the positive marks still spanned
+  orders of magnitude; `log-bars` returned nothing when fewer than two bars
+  rose above the axis floor. In both cases the absence of a finding was
+  indistinguishable from "checked, nothing to report". Both now disclose what
+  they could not evaluate and why. Covered by tests that fail without the
+  change.
+
+Known and not yet fixed (see `plotproof/validation.md` for the evidence):
+
+- The modified z score's mean-absolute-deviation fallback flags an ordinary
+  value in tied discrete data (nine 5s and one 6 gives M = 7.98). Which spread
+  estimate was used is computed and then discarded, so the reader cannot tell.
+- `vertical-zoom` and `dynamic-range` state ratios of values, and
+  `vertical-zoom` offers "include zero", regardless of whether the variable's
+  zero is arbitrary. Both are meaningless on an interval scale such as °C,
+  which the product already asks the user to declare.
+- A single-letter unit suffix in a column name (`sd_m`, `n_s`, `count_g`) is
+  read as a unit, producing a Consider that the stated unit is wrong.
+- Bars of sums or counts over very unequal group sizes draw no comment.
+- Zero within-group variance across many rows passes every check and draws
+  zero-width intervals without remark.
+
 ## 0.1.0-dev, third session (3 November 2026)
 
 Fixed:

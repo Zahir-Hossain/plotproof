@@ -122,6 +122,26 @@ describe('log and dynamic range', () => {
     expect(f.kind).toBe('consider');
     expect(f.values.drawnRatio as number).not.toBeCloseTo(f.values.drawnRatioLowerFloor as number, 3);
   });
+
+  // A check that cannot run must say so. Otherwise the absence of a finding is
+  // indistinguishable from "checked and nothing to report".
+  it('discloses the span it cannot form when a mark is zero or negative', () => {
+    const a = run('g,v\na,0\nb,1000\nc,1000000\nd,5\n', { x: 'g', y: 'v', kind: 'dot' });
+    expect(byId(a, 'dynamic-range')).toBeUndefined();
+    const ne = a.notEvaluated.find((n) => n.id === 'dynamic-range');
+    expect(ne).toBeDefined();
+    expect(ne!.reason).toContain('orders of magnitude');
+    // The same data with every mark positive is reported as a finding instead.
+    const positive = run('g,v\na,1\nb,1000\nc,1000000\nd,5\n', { x: 'g', y: 'v', kind: 'dot' });
+    expect(byId(positive, 'dynamic-range')!.kind).toBe('note');
+    expect(positive.notEvaluated.some((n) => n.id === 'dynamic-range')).toBe(false);
+  });
+
+  it('discloses that it cannot compare bar lengths on a log axis with one bar', () => {
+    const a = run(groupsCsv({ A: [1000] }), { x: 'g', y: 'v', yScale: 'log' });
+    expect(byId(a, 'log-bars')).toBeUndefined();
+    expect(a.notEvaluated.some((n) => n.id === 'log-bars')).toBe(true);
+  });
 });
 
 describe('measurement scale', () => {

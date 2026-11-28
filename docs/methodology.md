@@ -90,8 +90,8 @@ Whether zero means "none" of the quantity cannot be read from numbers. The user 
 
 ### Log scale (`log-bars`, `dynamic-range`)
 
-- Bars on a log axis grow from an arbitrary floor. The finding shows the drawn ratio at the current floor and at a floor ten times lower.
-- On a linear axis, positive values spanning three or more orders of magnitude produce a Note with the number of marks in the lowest 5% of the axis, and offer a log axis as an alternative.
+- Bars on a log axis grow from an arbitrary floor. The finding shows the drawn ratio at the current floor and at a floor ten times lower. With fewer than two bars above the floor there are no two lengths to compare, which is listed under Not evaluated rather than passed over.
+- On a linear axis, positive values spanning three or more orders of magnitude produce a Note with the number of marks in the lowest 5% of the axis, and offer a log axis as an alternative. The span is a ratio, so it needs every mark to be positive. When the positive marks span three or more orders but some mark is zero or negative, the check cannot form the ratio and says so under Not evaluated; a logarithmic axis could not draw those marks either.
 
 ### Missing data (`missing-y`, `unparseable-y`, `missing-x`)
 
