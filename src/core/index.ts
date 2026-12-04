@@ -6,4 +6,4 @@ export { DEFAULT_SPEC, suggestSpec, applyPatch, diffSpecs, describeDecision, DEC
 export { buildReport, reportToMarkdown, type AuditReport, type ReportInput } from './report';
 export * as format from './format';
 export { restoreFromReport, type RestoredState, type RestoreResult } from './restore';
-export { parseUnit, conversionFactor, compatibleUnits, canonicalUnit, unitFromColumnName, resolveUnits, describeFactor, type UnitDef } from './units';
+export { parseUnit, conversionFactor, compatibleUnits, canonicalUnit, unitFromColumnName, columnNameUnitHint, type ColumnUnitHint, resolveUnits, describeFactor, type UnitDef } from './units';

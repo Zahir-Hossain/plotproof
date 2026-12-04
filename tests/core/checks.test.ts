@@ -144,6 +144,37 @@ describe('log and dynamic range', () => {
   });
 });
 
+// Consider is the accusatory tier. Telling someone their declared unit
+// contradicts their data, on the strength of one character at the end of a
+// column name, is the unsupported accusation the studio brief forbids.
+describe('how hard a column-name unit hint pushes', () => {
+  const run2 = (col: string, fileUnit: string) => {
+    const csv = `g,${col}\nA,1\nA,2\nB,3\nB,4\n`;
+    return analyze(dataset(csv), spec({ x: 'g', y: col }), { y: meta(col, fileUnit), xLabel: 'g' });
+  };
+
+  it('says nothing at all about sd_m, n_s, count_g or total_t', () => {
+    for (const col of ['sd_m', 'n_s', 'count_g', 'total_t']) {
+      const a = run2(col, 'kg');
+      expect(a.findings.find((f) => f.id === 'unit-name-mismatch'), col).toBeUndefined();
+    }
+  });
+
+  it('still raises a Consider for the case the check was built for', () => {
+    const f = run2('rt_ms', 'kg').findings.find((x) => x.id === 'unit-name-mismatch')!;
+    expect(f.kind).toBe('consider');
+    expect(f.values.strength).toBe('strong');
+  });
+
+  it('demotes a one-character suffix to a Note that explains itself', () => {
+    const f = run2('male_m', 'kg').findings.find((x) => x.id === 'unit-name-mismatch')!;
+    expect(f.kind).toBe('note');
+    expect(f.values.strength).toBe('weak');
+    expect(f.how.join(' | ')).toContain('Weak match');
+    expect(f.limits).toContain('abbreviations at least as often as units');
+  });
+});
+
 describe('measurement scale', () => {
   it('asks to declare the scale when unknown, and flags bars on an interval scale', () => {
     const csv = groupsCsv({ A: [20], B: [25] });

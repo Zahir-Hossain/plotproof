@@ -11,6 +11,7 @@ import {
   parseUnit,
   resolveUnits,
   unitFromColumnName,
+  columnNameUnitHint,
 } from '../../src/core/units';
 import type { ChartSpec, VariableMeta } from '../../src/core/types';
 
@@ -57,6 +58,44 @@ describe('unit registry', () => {
     expect(unitFromColumnName('visits')).toBeNull();
     expect(unitFromColumnName('species')).toBeNull();
     expect(unitFromColumnName('price_usd')).toBeNull();
+  });
+
+  // In clinical and survey data sd_m is a standard deviation for males, n_s a
+  // count, count_g a count by group and total_t a total. Reading the last
+  // character as a unit turned each of those into an accusation that the
+  // user's own unit declaration contradicted their data.
+  it('does not read a unit from a one-character suffix after a statistical stem', () => {
+    for (const name of ['sd_m', 'n_s', 'count_g', 'total_t', 'mean_t', 'sum_h', 'n_g', 'max_d']) {
+      expect(columnNameUnitHint(name), name).toBeNull();
+    }
+  });
+
+  it('keeps a one-character suffix strong when the stem names the same quantity', () => {
+    // body_mass_g is the documented motivating example and must not be weakened.
+    for (const [name, symbol] of [['body_mass_g', 'g'], ['duration_s', 's'], ['age_d', 'd'], ['height_m', 'm']] as const) {
+      const h = columnNameUnitHint(name)!;
+      expect(h.unit.symbol, name).toBe(symbol);
+      expect(h.strength, name).toBe('strong');
+    }
+  });
+
+  it('is weak when a short suffix follows a stem that names no quantity', () => {
+    for (const name of ['male_m', 'score_m', 'size_L']) {
+      const h = columnNameUnitHint(name)!;
+      expect(h.strength, name).toBe('weak');
+      expect(h.caution, name).toContain('abbreviation');
+    }
+  });
+
+  it('treats a suffix that is usually an abbreviation as weak however long it is', () => {
+    expect(columnNameUnitHint('rate_min')!.strength).toBe('weak');
+    expect(columnNameUnitHint('bucket_h')!.strength).toBe('weak');
+  });
+
+  it('keeps an unmistakable suffix strong', () => {
+    for (const name of ['rt_ms', 'time_ms', 'height_cm', 'mass_kg', 'weight_lb', 'Length (mm)']) {
+      expect(columnNameUnitHint(name)!.strength, name).toBe('strong');
+    }
   });
 
   it('never shows a unit that is not an exact conversion of the file unit', () => {

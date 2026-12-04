@@ -30,20 +30,33 @@ Fixed:
   reported, with a line stating the assumption. The product asked the user to
   declare this and then ignored the declaration; it no longer does.
 
+- **A one-character column-name suffix was read as a unit and used to accuse
+  the user.** `sd_m` is a standard deviation for males, `n_s` and `count_g`
+  are counts, `total_t` is a total. PlotProof read each as metres, seconds,
+  grams and tonnes, then raised a **Consider** — its accusatory tier — saying
+  the file's declared unit contradicted its own column name. The studio brief
+  forbids unsupported accusations and `plotproof/validation.md` §3.7 named
+  this as a release blocker. The hint now carries its own confidence. A
+  one-character suffix after a statistical stem (`sd`, `se`, `n`, `count`,
+  `total`, `sum`, `mean`, `median`, `min`, `max`, …) produces nothing at all.
+  A one-character suffix after a stem that names a quantity of the unit's own
+  dimension stays strong, so `body_mass_g`, `duration_s` and `age_d` are
+  unchanged — the documented motivating example is not weakened. Anything else
+  short, and symbols that are usually abbreviations (`min`, `max`, `h`, `d`),
+  become a Note that explains why it is weak.
 - **"48 rows have no value value".** The missing-data title interpolated the
   variable's label and then appended its own word "value", so a column
   actually named `value` read twice. Both pandas `melt` and R `pivot_longer`
   produce exactly that column name, so any tidy long-format CSV tripped it.
   The appended word is gone: "48 rows have no temperature and are left out".
 
-Ten tests added. Seven of them fail with the previous logic restored; the
-other three are regression guards for the ratio-scale and ordinary-MAD paths
-and pass either way.
+Nineteen tests added. Ten of them fail with the previous logic restored,
+checked by reverting each change in turn; the rest are regression guards for
+the ratio-scale, ordinary-MAD and strong-suffix paths and pass either way,
+which is what they are for.
 
 Known and not yet fixed (see `plotproof/validation.md` for the evidence):
 
-- A single-letter unit suffix in a column name (`sd_m`, `n_s`, `count_g`) is
-  read as a unit, producing a Consider that the stated unit is wrong.
 - Bars of sums or counts over very unequal group sizes draw no comment.
 - Zero within-group variance across many rows still draws zero-width intervals
   without remark, and missing-data severity does not escalate with the share
@@ -76,8 +89,6 @@ Known and not yet fixed (see `plotproof/validation.md` for the evidence):
   zero is arbitrary. Both are meaningless on an interval scale such as °C,
   which the product already asks the user to declare.
   *(Fixed in the fifth session.)*
-- A single-letter unit suffix in a column name (`sd_m`, `n_s`, `count_g`) is
-  read as a unit, producing a Consider that the stated unit is wrong.
 - Bars of sums or counts over very unequal group sizes draw no comment.
 - Zero within-group variance across many rows passes every check and draws
   zero-width intervals without remark.

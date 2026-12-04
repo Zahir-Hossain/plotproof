@@ -107,15 +107,99 @@ export function canonicalUnit(text: string): string {
 }
 
 /**
- * The unit a column name suggests, from a final suffix such as body_mass_g,
- * rt_ms or length (mm). Returns null when the name carries no recognisable unit.
+ * Stems that make a one-character suffix an abbreviation rather than a unit.
+ * `sd_m` is a standard deviation for males, not a length in metres; `n_s`,
+ * `count_g` and `total_t` are the same shape. Statistics only: a stem outside
+ * this list still produces a hint, just a weak one.
  */
-export function unitFromColumnName(name: string): UnitDef | null {
+const STATISTICAL_STEMS = new Set([
+  'sd', 'sdev', 'stdev', 'std', 'se', 'sem', 'var', 'variance', 'cv', 'iqr',
+  'n', 'num', 'no', 'count', 'total', 'sum', 'mean', 'median', 'mode', 'avg',
+  'average', 'min', 'max', 'rank', 'pct', 'percent', 'freq', 'prop',
+]);
+
+/**
+ * Symbols that are more often an abbreviation than a unit when they end a
+ * column name. `rate_min` is a minimum, not minutes. A match on one of these
+ * is weak however long it is.
+ */
+const AMBIGUOUS_SYMBOLS = new Set(['min', 'max', 'd', 'h', 't', 'a', 'in', 'no']);
+
+/**
+ * Stems that name a physical quantity. When the stem's quantity and the
+ * suffix's unit are the same dimension the hint is unambiguous however short
+ * the suffix: `body_mass_g` is grams, `duration_s` is seconds, `age_d` is
+ * days. `male_m` and `rate_min` match no quantity and stay weak.
+ */
+const QUANTITY_STEMS: Record<string, Dimension> = {
+  mass: 'mass', weight: 'mass', wt: 'mass', load: 'mass', yield: 'mass',
+  length: 'length', height: 'length', width: 'length', depth: 'length',
+  distance: 'length', radius: 'length', diameter: 'length', thickness: 'length',
+  altitude: 'length', elevation: 'length', girth: 'length', span: 'length',
+  wingspan: 'length', circumference: 'length', culmen: 'length', flipper: 'length',
+  time: 'time', duration: 'time', latency: 'time', delay: 'time', age: 'time',
+  period: 'time', lifetime: 'time', runtime: 'time', elapsed: 'time',
+  uptime: 'time', downtime: 'time',
+  volume: 'volume', capacity: 'volume', dose: 'volume', dosage: 'volume',
+};
+
+export interface ColumnUnitHint {
+  unit: UnitDef;
+  /**
+   * strong  the name states a unit, by parentheses or an unmistakable symbol
+   * weak    the suffix matches a unit but is commonly an abbreviation instead
+   */
+  strength: 'strong' | 'weak';
+  /** Why the hint is weak. Empty string when it is strong. */
+  caution: string;
+}
+
+/**
+ * The unit a column name suggests, from a final suffix such as body_mass_g,
+ * rt_ms or length (mm), with how much weight it deserves.
+ *
+ * Returns null when the name carries no recognisable unit, and also when a
+ * one-character suffix follows a statistical stem, because `sd_m` and `n_s`
+ * are ordinary names in clinical and survey data and treating them as units
+ * means telling the user their own unit declaration is wrong.
+ *
+ * A short suffix is strong again when the stem names a quantity of the unit's
+ * own dimension: `body_mass_g`, `duration_s`, `age_d`.
+ */
+export function columnNameUnitHint(name: string): ColumnUnitHint | null {
   const paren = /[([]\s*([^()[\]]+?)\s*[)\]]\s*$/.exec(name);
-  if (paren) return parseUnit(paren[1]!);
+  if (paren) {
+    const unit = parseUnit(paren[1]!);
+    return unit ? { unit, strength: 'strong', caution: '' } : null;
+  }
   const parts = name.split(/[_\s.-]+/);
   if (parts.length < 2) return null;
-  return parseUnit(parts[parts.length - 1]!);
+  const last = parts[parts.length - 1]!;
+  const unit = parseUnit(last);
+  if (!unit) return null;
+  const short = unit.symbol.length === 1;
+  const ambiguous = AMBIGUOUS_SYMBOLS.has(unit.symbol.toLowerCase());
+  if (!short && !ambiguous) return { unit, strength: 'strong', caution: '' };
+  const stem = parts[parts.length - 2]!.toLowerCase();
+  if (STATISTICAL_STEMS.has(stem)) return null;
+  // The stem names the quantity and it is the unit's own dimension, so the
+  // suffix cannot be anything else.
+  if (QUANTITY_STEMS[stem] === unit.dimension) return { unit, strength: 'strong', caution: '' };
+  return {
+    unit,
+    strength: 'weak',
+    caution: short
+      ? `"${last}" is one character, which is as often an abbreviation as a unit`
+      : `"${last}" is as often an abbreviation as a unit`,
+  };
+}
+
+/**
+ * The unit a column name suggests, ignoring how confident the match is.
+ * Kept for callers that only need the unit; prefer `columnNameUnitHint`.
+ */
+export function unitFromColumnName(name: string): UnitDef | null {
+  return columnNameUnitHint(name)?.unit ?? null;
 }
 
 export interface UnitResolution {
