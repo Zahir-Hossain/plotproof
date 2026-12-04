@@ -193,6 +193,16 @@ describe('measurement scale', () => {
 });
 
 describe('missing values and gaps', () => {
+  // The sentence used to append its own word "value" after the variable's
+  // label, so a column actually named "value" read "have no value value".
+  // Both pandas melt and R pivot_longer produce exactly that column name.
+  it('does not repeat the word value when the column is named value', () => {
+    const csv = 'g,value\nA,1\nA,\nB,2\nB,3\n';
+    const f = run(csv, { x: 'g', y: 'value' }, meta('value')).findings.find((x) => x.id === 'missing-y')!;
+    expect(f.title).toBe('1 row has no value and is left out');
+    expect(f.title).not.toContain('value value');
+  });
+
   const monthly = (months: string[], empty: string[] = []) =>
     ['m,v', ...months.map((m, i) => `${m},${empty.includes(m) ? '' : 100 + i}`)].join('\n') + '\n';
   const months = (from: number, to: number) =>

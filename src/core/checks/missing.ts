@@ -55,7 +55,7 @@ export function checkMissing(ctx: CheckContext): CheckOutput {
       finding({
         id: 'missing-y',
         kind: 'note',
-        title: `${plural(missingY, 'row')} ${missingY === 1 ? 'has' : 'have'} no ${y.label} value and ${missingY === 1 ? 'is' : 'are'} left out`,
+        title: `${plural(missingY, 'row')} ${missingY === 1 ? 'has' : 'have'} no ${y.label} and ${missingY === 1 ? 'is' : 'are'} left out`,
         observed:
           breakdown.length > 0
             ? `By group: ${listJoin(breakdown)}${groupsWithMissing.length > 6 ? `, and ${groupsWithMissing.length - 6} more groups` : ''}.`
@@ -94,7 +94,7 @@ export function checkMissing(ctx: CheckContext): CheckOutput {
       finding({
         id: 'missing-x',
         kind: 'note',
-        title: `${plural(missingX, 'row')} ${missingX === 1 ? 'has' : 'have'} no ${ctx.xLabel} value and ${missingX === 1 ? 'is' : 'are'} left out`,
+        title: `${plural(missingX, 'row')} ${missingX === 1 ? 'has' : 'have'} no ${ctx.xLabel} and ${missingX === 1 ? 'is' : 'are'} left out`,
         observed: `${missingX} of ${total} rows cannot be placed on the chart.`,
         why: 'These rows do not appear anywhere in the chart.',
         how: ['Same missing value rules as above'],

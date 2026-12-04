@@ -30,9 +30,15 @@ Fixed:
   reported, with a line stating the assumption. The product asked the user to
   declare this and then ignored the declaration; it no longer does.
 
-Nine tests added. Six of them fail with the previous logic restored; the other
-three are regression guards for the ratio-scale and ordinary-MAD paths and
-pass either way.
+- **"48 rows have no value value".** The missing-data title interpolated the
+  variable's label and then appended its own word "value", so a column
+  actually named `value` read twice. Both pandas `melt` and R `pivot_longer`
+  produce exactly that column name, so any tidy long-format CSV tripped it.
+  The appended word is gone: "48 rows have no temperature and are left out".
+
+Ten tests added. Seven of them fail with the previous logic restored; the
+other three are regression guards for the ratio-scale and ordinary-MAD paths
+and pass either way.
 
 Known and not yet fixed (see `plotproof/validation.md` for the evidence):
 
