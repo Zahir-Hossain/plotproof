@@ -16,6 +16,7 @@ import type {
   Observation,
   Regularity,
   RowAccounting,
+  SpreadEstimate,
 } from './types';
 
 export class SpecError extends Error {}
@@ -344,8 +345,10 @@ export function buildModel(dataset: Dataset, spec: ChartSpec, factor = 1): Chart
   const isLine = spec.kind === 'line';
   const positional = isLine && xCol.type !== 'category';
   let marks: Mark[] = [...groups.values()].map((g) => {
+    let spreadEstimate: SpreadEstimate | null = null;
     if (!isLine && g.observations.length >= MIN_OBSERVATIONS_FOR_OUTLIERS) {
-      const { scores } = modifiedZScores(g.observations.map((o) => o.y));
+      const { scores, method, spread } = modifiedZScores(g.observations.map((o) => o.y));
+      spreadEstimate = { method, value: spread };
       g.observations.forEach((o, i) => {
         o.score = scores[i]!;
         o.flagged = Math.abs(o.score) > MODIFIED_Z_THRESHOLD;
@@ -366,6 +369,7 @@ export function buildModel(dataset: Dataset, spec: ChartSpec, factor = 1): Chart
       interval: intervalFor(stats, spec),
       visibility: 'visible' as MarkVisibility,
       flagged: false,
+      spreadEstimate,
     };
   });
   // Groups emptied entirely by exclusion have no value to draw.

@@ -238,6 +238,53 @@ describe('outliers and influence', () => {
   });
 });
 
+// The modified z score falls back to the mean absolute deviation whenever MAD is
+// zero, and can measure nothing at all when a group has no spread. Both cases
+// used to be reported as though the ordinary MAD formula had been applied.
+describe('the spread estimate the screen actually used', () => {
+  const tied = { A: [5, 5, 5, 5, 5, 5, 5, 5, 5, 6], B: [5, 5, 5, 5, 5, 5, 5, 5, 5, 5] };
+  const flat = { A: [10, 10, 10, 10, 10, 10], B: [12, 12, 12, 12, 12, 12] };
+  const mixed = { A: [10, 10, 10, 10, 10, 10], B: [3, 7, 11, 15, 19, 23] };
+
+  it('records on each mark which estimate was used', () => {
+    const a = run(groupsCsv(mixed), { x: 'g', y: 'v' });
+    expect(a.model.marks.find((m) => m.key === 'A')!.spreadEstimate).toEqual({ method: 'none', value: 0 });
+    expect(a.model.marks.find((m) => m.key === 'B')!.spreadEstimate).toMatchObject({ method: 'mad' });
+  });
+
+  it('says MeanAD was substituted instead of claiming the MAD formula', () => {
+    const f = byId(run(groupsCsv(tied), { x: 'g', y: 'v' }), 'outliers')!;
+    const how = f.how.join(' | ');
+    expect(how).toContain('1.253314 × MeanAD');
+    expect(how).not.toContain('0.6745');
+    expect(how).toContain('weak evidence');
+    expect(how).toContain('A (MeanAD = 0.1)');
+  });
+
+  it('does not pass a group in which nothing could have been detected', () => {
+    const a = run(groupsCsv(flat), { x: 'g', y: 'v', interval: 'ci95' });
+    expect(byId(a, 'outliers')).toBeUndefined();
+    const ne = a.notEvaluated.find((n) => n.id === 'outliers')!;
+    expect(ne).toBeDefined();
+    expect(ne.reason).toContain('no spread to measure');
+  });
+
+  it('counts only the groups it could screen when the rest pass', () => {
+    const f = byId(run(groupsCsv(mixed), { x: 'g', y: 'v' }), 'outliers')!;
+    expect(f.kind).toBe('pass');
+    expect(f.title).toContain('one group where a spread could be measured');
+    expect(f.how.join(' | ')).toContain('Not screened (every observation identical');
+  });
+
+  it('is unchanged when every group has an ordinary spread', () => {
+    const f = byId(run(groupsCsv({ A: [10, 12, 14, 16, 18, 90], B: [11, 12, 13, 14, 15, 16] }), { x: 'g', y: 'v' }), 'outliers')!;
+    const how = f.how.join(' | ');
+    expect(how).toContain('0.6745 × (x − median) / MAD');
+    expect(how).not.toContain('MeanAD');
+    expect(how).not.toContain('Not screened (every observation identical');
+  });
+});
+
 describe('false alarms in series', () => {
   // A seeded generator keeps these tests deterministic.
   function rng(seed: number) {

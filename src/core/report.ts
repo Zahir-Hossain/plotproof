@@ -35,6 +35,8 @@ interface ChartSection {
     sd: number | null;
     ci95: [number, number] | null;
     visibility: string;
+    /** Which spread estimate screened this group for unusual observations. */
+    spread: { method: string; value: number } | null;
   }[];
   findingCounts: Record<FindingKind, number>;
 }
@@ -82,6 +84,7 @@ function section(spec: ChartSpec, analysis: Analysis): ChartSection {
       sd: finiteOrNull(m.stats.sd),
       ci95: m.stats.ciLower === null || m.stats.ciUpper === null ? null : [m.stats.ciLower, m.stats.ciUpper],
       visibility: m.visibility,
+      spread: m.spreadEstimate,
     })),
     findingCounts: counts,
   };

@@ -114,6 +114,19 @@ export type MarkVisibility =
   | 'outside-high'
   | 'nonpositive-log';
 
+/**
+ * How the within-group spread was estimated when screening for unusual observations.
+ *  mad     the median absolute deviation, the usual estimate
+ *  meanad  MAD was zero (over half the values identical) so the mean absolute
+ *          deviation was substituted; a flag from it is weak evidence
+ *  none    every value in the group is identical; there is no spread to measure
+ *          and nothing can be detected
+ */
+export interface SpreadEstimate {
+  method: 'mad' | 'meanad' | 'none';
+  value: number;
+}
+
 export interface Mark {
   key: string;
   label: string;
@@ -129,6 +142,8 @@ export interface Mark {
   visibility: MarkVisibility;
   /** For lines: the point itself is unusual relative to its neighbours. */
   flagged: boolean;
+  /** The spread estimate used to screen this group, or null when it was not screened. */
+  spreadEstimate: SpreadEstimate | null;
 }
 
 export interface Gap {

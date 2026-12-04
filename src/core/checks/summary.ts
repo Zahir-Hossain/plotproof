@@ -44,10 +44,33 @@ export function checkOutliers(ctx: CheckContext): CheckOutput {
   const screened = marks.filter((m) => m.observations.length + m.excluded.length >= MIN_OBSERVATIONS_FOR_OUTLIERS);
   const small = marks.filter((m) => m.observations.length + m.excluded.length < MIN_OBSERVATIONS_FOR_OUTLIERS);
   const notEvaluated: NotEvaluated[] = [];
-  const how = [
-    'Modified z score within each group: M = 0.6745 × (x − median) / MAD',
-    'Flagged when |M| > 3.5 (Iglewicz and Hoaglin 1993)',
-  ];
+  // Report the spread estimate that was actually used, not the one the method
+  // nominally prescribes. MAD collapses to zero whenever over half a group's
+  // values are identical, and a group with no spread at all cannot be screened.
+  const withMethod = (m: Mark) => m.spreadEstimate?.method ?? null;
+  const usedMad = screened.some((m) => withMethod(m) === 'mad');
+  const substituted = screened.filter((m) => withMethod(m) === 'meanad');
+  const flat = screened.filter((m) => withMethod(m) === 'none');
+  const measurable = screened.filter((m) => withMethod(m) !== 'none');
+
+  const how: string[] = [];
+  if (usedMad || substituted.length === 0) {
+    how.push('Modified z score within each group: M = 0.6745 × (x − median) / MAD');
+  }
+  if (substituted.length) {
+    how.push('Where MAD is zero, the mean absolute deviation is substituted: M = (x − median) / (1.253314 × MeanAD)');
+  }
+  how.push('Flagged when |M| > 3.5 (Iglewicz and Hoaglin 1993)');
+  if (substituted.length) {
+    how.push(
+      `Spread substituted because over half the values are identical, so the 1.253314 constant's normality assumption does not hold and a flag here is weak evidence: ${listJoin(substituted.slice(0, 5).map((m) => `${m.label} (MeanAD = ${fp(m.spreadEstimate!.value)})`))}${substituted.length > 5 ? ` and ${substituted.length - 5} more` : ''}`,
+    );
+  }
+  if (flat.length) {
+    how.push(
+      `Not screened (every observation identical, so there is no spread to measure and nothing can be detected): ${listJoin(flat.slice(0, 5).map((m) => m.label))}${flat.length > 5 ? ` and ${flat.length - 5} more` : ''}`,
+    );
+  }
   if (small.length) {
     how.push(`Not screened (fewer than ${MIN_OBSERVATIONS_FOR_OUTLIERS} observations): ${listJoin(small.slice(0, 5).map((m) => m.label))}${small.length > 5 ? ` and ${small.length - 5} more` : ''}`);
   }
@@ -59,6 +82,16 @@ export function checkOutliers(ctx: CheckContext): CheckOutput {
     });
     return { findings: [], notEvaluated };
   }
+  if (measurable.length === 0) {
+    // A pass here would be literally true and completely uninformative: with no
+    // spread in any group the screen cannot detect anything at all.
+    notEvaluated.push({
+      id: 'outliers',
+      title: 'Unusual observations within groups',
+      reason: `Every screened group has the same value repeated (${listJoin(flat.slice(0, 5).map((m) => m.label))}${flat.length > 5 ? ` and ${flat.length - 5} more` : ''}), so there is no spread to measure and no observation could be flagged.`,
+    });
+    return { findings: [], notEvaluated };
+  }
 
   const all = marks.map((m) => {
     const obs = [...m.observations, ...m.excluded].sort((a, b) => a.row - b.row);
@@ -66,7 +99,10 @@ export function checkOutliers(ctx: CheckContext): CheckOutput {
   });
   const flaggedTotal = all.reduce((acc, g) => acc + g.flagged.length, 0);
   if (flaggedTotal === 0) {
-    return { findings: [pass('outliers', 'No observation is far from its group median (|M| ≤ 3.5 in every screened group).', how)], notEvaluated };
+    const passText = flat.length
+      ? `No observation is far from its group median (|M| ≤ 3.5) in the ${measurable.length === 1 ? 'one group' : `${measurable.length} groups`} where a spread could be measured.`
+      : 'No observation is far from its group median (|M| ≤ 3.5 in every screened group).';
+    return { findings: [pass('outliers', passText, how)], notEvaluated };
   }
 
   const excluding = spec.outliers === 'exclude';
