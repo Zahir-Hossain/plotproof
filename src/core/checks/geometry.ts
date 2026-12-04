@@ -319,21 +319,36 @@ export function checkVerticalZoom(ctx: CheckContext): CheckOutput {
   const magHi = Math.max(Math.abs(lo), Math.abs(hi));
   const relative = magHi / magLo - 1;
   const withZero = lo > 0 ? (hi - lo) / Math.max(dmax, hi) : (hi - lo) / Math.max(-dmin, -lo);
+  // Share of height is a ratio of differences and holds on any numeric scale.
+  // Relative spread and "include zero" are ratios of the values themselves, so
+  // they depend on where the scale's zero was put and mean nothing when that
+  // zero is a convention (degrees Celsius, a calendar year, a test score).
+  const interval = ctx.y.measurement === 'interval';
+  const heightLine = `Share of height = (${fp(hi)} − ${fp(lo)}) / (${fp(dmax)} − ${fp(dmin)}) = ${formatPercent(occupancy, 1)}`;
+  const how = interval
+    ? [heightLine, `No ratio is formed: zero is a convention for ${ctx.y.label}, so ${fp(magHi)} / ${fp(magLo)} would change with the scale's zero`]
+    : [heightLine, `Relative spread = ${fp(magHi)} / ${fp(magLo)} − 1 = ${formatPercent(relative, 1)}`];
+  if (!interval && ctx.y.measurement === 'unknown') {
+    how.push(`Relative spread and the suggestion to include zero assume zero means none of the quantity. The measurement scale for ${ctx.y.label} is not set.`);
+  }
   return {
     findings: [
       finding({
         id: 'vertical-zoom',
         kind: 'note',
         title: `The axis excludes zero; the values fill ${formatPercent(occupancy)} of its height`,
-        observed: `The plotted values run from ${fv(ctx, lo)} to ${fv(ctx, hi)}, so the largest magnitude is ${formatPercent(relative, relative < 0.1 ? 1 : 0)} above the smallest. On an axis that includes zero, the same values would fill ${formatPercent(withZero, withZero < 0.1 ? 1 : 0)} of the height.`,
+        observed: interval
+          ? `The plotted values run from ${fv(ctx, lo)} to ${fv(ctx, hi)} and fill ${formatPercent(occupancy, 1)} of the axis. How large that difference is cannot be stated as a percentage of the values, because zero is a convention for ${ctx.y.label}.`
+          : `The plotted values run from ${fv(ctx, lo)} to ${fv(ctx, hi)}, so the largest magnitude is ${formatPercent(relative, relative < 0.1 ? 1 : 0)} above the smallest. On an axis that includes zero, the same values would fill ${formatPercent(withZero, withZero < 0.1 ? 1 : 0)} of the height.`,
         why: 'For dots and lines, position carries the value, so a range that excludes zero is often the right choice and makes changes readable. It also makes any change look large. Whether a change of this size matters depends on the subject.',
-        how: [
-          `Share of height = (${fp(hi)} − ${fp(lo)}) / (${fp(dmax)} − ${fp(dmin)}) = ${formatPercent(occupancy, 1)}`,
-          `Relative spread = ${fp(magHi)} / ${fp(magLo)} − 1 = ${formatPercent(relative, 1)}`,
-        ],
-        limits: 'This is not a problem in itself. It is here so the size of the visual change can be compared with the size of the numerical change.',
-        alternatives: [{ label: 'Include zero for scale', patch: lo > 0 ? { yMin: 0 } : { yMax: 0 } }],
-        values: { occupancy, relative, withZero },
+        how,
+        limits: interval
+          ? 'This is not a problem in itself. It is here so the size of the visual change can be seen. Including zero is not offered, because on this scale the position of zero carries no meaning.'
+          : 'This is not a problem in itself. It is here so the size of the visual change can be compared with the size of the numerical change.',
+        alternatives: interval ? [] : [{ label: 'Include zero for scale', patch: lo > 0 ? { yMin: 0 } : { yMax: 0 } }],
+        values: interval
+          ? { occupancy, relative: null, withZero: null, measurement: 'interval' }
+          : { occupancy, relative, withZero },
       }),
     ],
     notEvaluated: [],
@@ -368,6 +383,21 @@ export function checkDynamicRange(ctx: CheckContext): CheckOutput {
   const hi = maxOf(values);
   const orders = Math.log10(hi / lo);
   if (orders < 3) return EMPTY;
+  if (ctx.y.measurement === 'interval') {
+    // hi / lo depends on where the scale's zero was put, and a logarithmic axis
+    // is meaningless for the same reason, so neither the finding nor its
+    // alternative can be offered.
+    return {
+      findings: [],
+      notEvaluated: [
+        {
+          id: 'dynamic-range',
+          title: 'Whether a wide range of values is compressed on this axis',
+          reason: `The span is the ratio of the largest value to the smallest, and zero is a convention for ${ctx.y.label}, so that ratio would change with the scale's zero. A logarithmic axis is not meaningful on this scale either.`,
+        },
+      ],
+    };
+  }
   const [dmin, dmax] = model.yDomain;
   const squeezed = values.filter((v) => (v - dmin) / (dmax - dmin) < 0.05).length;
   return {

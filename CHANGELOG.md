@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.1.0-dev, fifth session (4 December 2026)
+
+Two findings from the 29 November validation pass, both cases of the product
+stating a method it had not applied.
+
+Fixed:
+
+- **The outlier screen reported the wrong spread estimate.** The modified z
+  score falls back to the mean absolute deviation whenever MAD is zero, which
+  happens as soon as over half a group's values are identical, and
+  `modifiedZScores` already returned which estimate it used. `model.ts`
+  discarded it, so the finding always claimed `M = 0.6745 × (x − median) /
+  MAD`. Each mark now carries the estimate. Where MeanAD was substituted the
+  finding names the group, gives the value, and says the flag is weak evidence
+  because the 1.253314 constant assumes normality. A group whose values are
+  all identical is listed as not screened, and when no screened group has any
+  spread the check returns a Not-evaluated entry rather than "No observation
+  is far from its group median" — a pass that could not have found anything.
+  The audit report carries the estimate per mark.
+- **Ratios were formed on scales where zero is a convention.** A temperature
+  in °C, a calendar year or a test score has an arbitrary zero, so
+  `20.45 / 20.15` changes with the scale and "include zero for scale" is not a
+  remedy. `vertical-zoom` now drops the relative spread and that alternative
+  when the variable is declared on an interval scale, keeping the share of the
+  axis height, which is a ratio of differences and remains valid.
+  `dynamic-range` lists the span under Not evaluated on such a scale for the
+  same reason. When the scale has not been declared the ratio is still
+  reported, with a line stating the assumption. The product asked the user to
+  declare this and then ignored the declaration; it no longer does.
+
+Nine tests added. Six of them fail with the previous logic restored; the other
+three are regression guards for the ratio-scale and ordinary-MAD paths and
+pass either way.
+
+Known and not yet fixed (see `plotproof/validation.md` for the evidence):
+
+- A single-letter unit suffix in a column name (`sd_m`, `n_s`, `count_g`) is
+  read as a unit, producing a Consider that the stated unit is wrong.
+- Bars of sums or counts over very unequal group sizes draw no comment.
+- Zero within-group variance across many rows still draws zero-width intervals
+  without remark, and missing-data severity does not escalate with the share
+  of rows missing.
+
 ## 0.1.0-dev, fourth session (29 November 2026)
 
 A validation pass against section 6 of the studio brief, written up in the
@@ -21,10 +64,12 @@ Known and not yet fixed (see `plotproof/validation.md` for the evidence):
 - The modified z score's mean-absolute-deviation fallback flags an ordinary
   value in tied discrete data (nine 5s and one 6 gives M = 7.98). Which spread
   estimate was used is computed and then discarded, so the reader cannot tell.
+  *(Fixed in the fifth session.)*
 - `vertical-zoom` and `dynamic-range` state ratios of values, and
   `vertical-zoom` offers "include zero", regardless of whether the variable's
   zero is arbitrary. Both are meaningless on an interval scale such as °C,
   which the product already asks the user to declare.
+  *(Fixed in the fifth session.)*
 - A single-letter unit suffix in a column name (`sd_m`, `n_s`, `count_g`) is
   read as a unit, producing a Consider that the stated unit is wrong.
 - Bars of sums or counts over very unequal group sizes draw no comment.

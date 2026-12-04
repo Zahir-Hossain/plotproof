@@ -84,6 +84,8 @@ Marks outside the axis range are not drawn; bars that run past the end are cut o
 
 For dots and lines whose axis excludes zero, reports the share of the plot height the values fill and their relative spread (largest magnitude / smallest − 1), and how much of the height they would fill with zero included. This is a Note, never a warning.
 
+The share of the height is a ratio of *differences* and holds on any numeric scale. The relative spread and the "include zero" alternative are ratios of the values themselves, so they depend on where the scale's zero was put: 20.45 / 20.15 is one number in °C, another in °F and another in K. When the value variable is declared as a scale whose zero is a convention, neither is reported and the alternative is not offered; the finding says so and keeps the share of the height. When the scale is not declared the ratio is still reported, with a line stating the assumption it rests on.
+
 ### Measurement scale (`measurement-scale`)
 
 Whether zero means "none" of the quantity cannot be read from numbers. The user declares it ("Zero means: none of it / nothing special / not stated"). Bars on a scale where zero is arbitrary (°C, calendar years, test scores) get a Consider. If the scale is not stated, the question is listed under Not evaluated.
@@ -91,7 +93,7 @@ Whether zero means "none" of the quantity cannot be read from numbers. The user 
 ### Log scale (`log-bars`, `dynamic-range`)
 
 - Bars on a log axis grow from an arbitrary floor. The finding shows the drawn ratio at the current floor and at a floor ten times lower. With fewer than two bars above the floor there are no two lengths to compare, which is listed under Not evaluated rather than passed over.
-- On a linear axis, positive values spanning three or more orders of magnitude produce a Note with the number of marks in the lowest 5% of the axis, and offer a log axis as an alternative. The span is a ratio, so it needs every mark to be positive. When the positive marks span three or more orders but some mark is zero or negative, the check cannot form the ratio and says so under Not evaluated; a logarithmic axis could not draw those marks either.
+- On a linear axis, positive values spanning three or more orders of magnitude produce a Note with the number of marks in the lowest 5% of the axis, and offer a log axis as an alternative. The span is a ratio, so it needs every mark to be positive. When the positive marks span three or more orders but some mark is zero or negative, the check cannot form the ratio and says so under Not evaluated; a logarithmic axis could not draw those marks either. For the same reason the span cannot be formed when zero is a convention for the variable, and a logarithmic axis would not be meaningful there either; that case is listed under Not evaluated too.
 
 ### Missing data (`missing-y`, `unparseable-y`, `missing-x`)
 
@@ -105,6 +107,8 @@ For line charts with a date or numeric x, PlotProof infers the regular step: the
 
 - Bars and dots: modified z scores within each group (n ≥ 5). PlotProof then recomputes every summary with the flagged observations removed (or restored, if the chart excludes them) and compares the order of the groups. A change of order is a Consider; otherwise a Note. This is a small metamorphic test in the sense of McNutt, Kindlmann and Correll (2020): perturb the data and see whether the chart's main message survives.
 - Lines: each point's residual r from the median of up to two neighbours on each side. Residuals are scaled by the larger of two robust noise estimates, 1.4826 × MAD(r) and 1.4826 × MAD(successive differences) / √2; the second stops smooth, noise free series (simulation output, for example) from flagging their own curvature. A point is flagged when its scaled residual exceeds 3.5, raised for long series to z(1 − 0.025 / n) so that the chance of any false flag in Gaussian noise stays near 5% (3.5 up to about 100 points, 5.1 at 150,000). If a flagged point extends the automatic axis and the other points fill less than half of its height, it is a Consider.
+
+The spread estimate is reported as it was used, not as the method nominally prescribes. MAD is zero whenever more than half a group's values are identical, and the mean absolute deviation is then substituted, M = (x − median) / (1.253314 × MeanAD). That constant assumes a normal distribution, which a group of tied integers is not, so where the substitution happened the finding names the group, gives the MeanAD, and says the flag is weak evidence. A group whose values are all identical has no spread at all: it is listed as not screened rather than passed, and if no screened group has any spread the check returns a Not-evaluated entry instead of a pass, because a pass there would report the absence of something that could never have been found.
 
 A flag never means a value is wrong.
 

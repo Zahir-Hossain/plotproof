@@ -152,6 +152,44 @@ describe('measurement scale', () => {
     const interval = run(csv, { x: 'g', y: 'v' }, meta('Temperature', '°C', 'interval'));
     expect(byId(interval, 'measurement-scale')!.kind).toBe('consider');
   });
+
+  // A ratio of two interval-scale values depends on where the scale's zero was
+  // put: 20.45 / 20.15 is a different number in °F and different again in K.
+  // The share of the axis height is a ratio of differences and stays valid.
+  const temps = 'g,v\nMon,20.1\nMon,20.2\nTue,20.4\nTue,20.5\nWed,20.3\nWed,20.3\n';
+  const dot = { x: 'g', y: 'v', kind: 'dot' } as const;
+
+  it('forms no ratio of the values and offers no zero when zero is a convention', () => {
+    const f = byId(run(temps, dot, meta('temperature', '°C', 'interval')), 'vertical-zoom')!;
+    expect(f.values.relative).toBeNull();
+    expect(f.alternatives).toEqual([]);
+    const text = f.observed + ' | ' + f.how.join(' | ');
+    expect(text).not.toContain('above the smallest');
+    expect(text).not.toContain('includes zero, the same values');
+    expect(text).toContain('zero is a convention for temperature');
+    expect(f.how[0]).toContain('Share of height');
+  });
+
+  it('still reports the ratio on a ratio scale', () => {
+    const f = byId(run(temps, dot, meta('mass', 'kg', 'ratio')), 'vertical-zoom')!;
+    expect(f.values.relative).toBeCloseTo(20.45 / 20.15 - 1, 12);
+    expect(f.alternatives[0]!.patch).toEqual({ yMin: 0 });
+    expect(f.how.join(' | ')).toContain('Relative spread');
+  });
+
+  it('discloses the assumption when the scale is not declared', () => {
+    const f = byId(run(temps, dot, meta('thing', '', 'unknown')), 'vertical-zoom')!;
+    expect(f.values.relative).not.toBeNull();
+    expect(f.how.join(' | ')).toContain('measurement scale for thing is not set');
+  });
+
+  it('does not report a span of orders of magnitude when zero is a convention', () => {
+    const wide = groupsCsv({ a: [1], b: [1000], c: [1000000], d: [5] });
+    const a = run(wide, dot, meta('year', '', 'interval'));
+    expect(byId(a, 'dynamic-range')).toBeUndefined();
+    expect(a.notEvaluated.find((n) => n.id === 'dynamic-range')!.reason).toContain('zero is a convention for year');
+    expect(byId(run(wide, dot, meta('mass', 'kg', 'ratio')), 'dynamic-range')!.kind).toBe('note');
+  });
 });
 
 describe('missing values and gaps', () => {
