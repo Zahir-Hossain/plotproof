@@ -279,6 +279,136 @@ describe('missing values and gaps', () => {
     expect(f.values.missingY).toBe(1);
     expect(f.observed).toContain('A 1 of 3');
   });
+
+  // validation.md 3.4: a bar resting on 4% of its rows beside a bar resting on
+  // all of its own was a Note, the lowest actionable tier, sorting below every
+  // Consider and carrying the same weight as "1 of 1000 rows is missing".
+  const lopsided = (aRows: number, bPresent: number, bMissing: number) =>
+    'g,v\n' +
+    Array.from({ length: aRows }, () => 'A,10').join('\n') +
+    '\n' +
+    Array.from({ length: bMissing }, () => 'B,').join('\n') +
+    '\n' +
+    Array.from({ length: bPresent }, () => 'B,40').join('\n') +
+    '\n';
+
+  it('escalates when one group loses most of its rows', () => {
+    // The worked example from validation.md 3.4: B is 48 of 50 missing.
+    const f = byId(run(lopsided(50, 2, 48), { x: 'g', y: 'v' }), 'missing-y')!;
+    expect(f.kind).toBe('consider');
+    expect(f.values.escalated).toBe(true);
+    expect(f.values.worstGroupShare).toBeCloseTo(0.96, 10);
+    expect(f.observed).toContain('96%');
+    expect(f.observed).toContain('rests on 2');
+    // The threshold is disclosed with the finding, not hidden in the source.
+    expect(f.how.join(' ')).toContain('Raised above a note when');
+  });
+
+  it('escalates on differential missingness even when no single group is heavy', () => {
+    // A loses 40% of 20, B loses 5% of 20: neither exceeds the 50% rule, the
+    // 35-point spread between them does. This is the case validation.md calls
+    // the one that matters, because it biases the comparison rather than the
+    // precision.
+    const csv =
+      'g,v\n' +
+      Array.from({ length: 8 }, () => 'A,').join('\n') + '\n' +
+      Array.from({ length: 12 }, () => 'A,10').join('\n') + '\n' +
+      'B,\n' +
+      Array.from({ length: 19 }, () => 'B,40').join('\n') + '\n';
+    const f = byId(run(csv, { x: 'g', y: 'v' }), 'missing-y')!;
+    expect(f.kind).toBe('consider');
+    expect(f.values.worstGroupShare as number).toBeLessThan(0.5);
+    expect(f.values.differential as number).toBeCloseTo(0.35, 10);
+    expect(f.why).toContain('systematically different subsets');
+  });
+
+  it('stays a note for scattered missingness and ignores shares from tiny groups', () => {
+    // 1 of 20 in each group: even, light, nothing to escalate.
+    const even =
+      'g,v\n' +
+      'A,\n' + Array.from({ length: 19 }, () => 'A,10').join('\n') + '\n' +
+      'B,\n' + Array.from({ length: 19 }, () => 'B,40').join('\n') + '\n';
+    expect(byId(run(even, { x: 'g', y: 'v' }), 'missing-y')!.kind).toBe('note');
+    // A group of 3 rows missing 2 is 67% missing and is a count wearing a
+    // percentage sign; it must not escalate on its own.
+    const tiny = 'g,v\nA,\nA,\nA,10\n' + Array.from({ length: 20 }, () => 'B,40').join('\n') + '\n';
+    const f = byId(run(tiny, { x: 'g', y: 'v' }), 'missing-y')!;
+    expect(f.kind).toBe('note');
+    expect(f.observed).toContain('A 2 of 3');  // still reported, just not escalated
+  });
+});
+
+describe('group sizes behind totals and counts', () => {
+  // validation.md 3.5: for a sum the bar height is magnitude times count and a
+  // reader sees only the product. Fifty rows of 10 draw taller than two rows of
+  // 200, so A outranks B while every value in A is twenty times smaller.
+  const unequal = groupsCsv({ A: Array.from({ length: 50 }, () => 10), B: [200, 200] });
+
+  it('names the group sizes behind summed bars and escalates when they are lopsided', () => {
+    const a = run(unequal, { x: 'g', y: 'v', aggregate: 'sum' });
+    const f = byId(a, 'group-sizes')!;
+    expect(f.kind).toBe('consider');
+    expect(f.values).toMatchObject({ largestN: 50, smallestN: 2 });
+    expect(f.values.ratio).toBeCloseTo(25, 10);
+    // The hazard, stated: A draws taller than B on 20x smaller observations.
+    expect(a.model.marks.find((m) => m.key === 'A')!.value).toBeGreaterThan(
+      a.model.marks.find((m) => m.key === 'B')!.value,
+    );
+    expect(f.how.join(' ')).toContain('n = 50');
+    expect(f.how.join(' ')).toContain('n = 2');
+  });
+
+  it('still states every n when the groups are balanced, but only as a note', () => {
+    const f = byId(run(groupsCsv({ A: [10, 10, 10, 10], B: [20, 20, 20] }), { x: 'g', y: 'v', aggregate: 'sum' }), 'group-sizes')!;
+    expect(f.kind).toBe('note');
+    expect(f.how.join(' ')).toContain('n = 4');
+    expect(f.how.join(' ')).toContain('n = 3');
+  });
+
+  it('says that a count bar does not use the value column', () => {
+    const f = byId(run(unequal, { x: 'g', y: 'v', aggregate: 'count' }), 'group-sizes')!;
+    expect(f.kind).toBe('consider');
+    expect(f.why).toContain('are not used at all');
+  });
+
+  it('says nothing about group sizes for means and medians', () => {
+    expect(byId(run(unequal, { x: 'g', y: 'v', aggregate: 'mean' }), 'group-sizes')).toBeUndefined();
+    expect(byId(run(unequal, { x: 'g', y: 'v', aggregate: 'median' }), 'group-sizes')).toBeUndefined();
+  });
+});
+
+describe('groups with no variation at all', () => {
+  // validation.md 3.6, the half left open after dec0a8a. Six identical values
+  // per group with 95% intervals requested produced intervals of [10,10] and
+  // [12,12] -- error bars of zero width, which read as perfect precision --
+  // and a clean bill of health from every other check.
+  const flat = groupsCsv({ A: [10, 10, 10, 10, 10, 10], B: [12, 12, 12, 12, 12, 12] });
+
+  it('remarks on groups whose every value is identical', () => {
+    const a = run(flat, { x: 'g', y: 'v', aggregate: 'mean', interval: 'ci95' });
+    const f = byId(a, 'zero-variance')!;
+    expect(f.kind).toBe('consider');
+    expect(f.values).toMatchObject({ groups: 2, intervalsDrawn: true });
+    expect(f.marks).toEqual(['A', 'B']);
+    // The thing a reader actually sees, and why it is wrong.
+    expect(a.model.marks[0]!.interval).toEqual([10, 10]);
+    expect(f.observed).toContain('zero width');
+    expect(f.why).toContain('filled down');
+    // It is a data shape, not an interval artefact: it must fire without them.
+    expect(byId(run(flat, { x: 'g', y: 'v', aggregate: 'mean', interval: 'none' }), 'zero-variance')!.kind).toBe(
+      'consider',
+    );
+  });
+
+  it('does not remark on two identical values', () => {
+    expect(byId(run(groupsCsv({ A: [10, 10], B: [12, 13] }), { x: 'g', y: 'v' }), 'zero-variance')).toBeUndefined();
+  });
+
+  it('does not fire when any group has real spread', () => {
+    expect(
+      byId(run(groupsCsv({ A: [10, 11, 12], B: [12, 13, 14] }), { x: 'g', y: 'v' }), 'zero-variance'),
+    ).toBeUndefined();
+  });
 });
 
 describe('outliers and influence', () => {

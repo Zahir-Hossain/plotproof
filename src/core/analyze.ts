@@ -11,7 +11,7 @@ import {
   checkVerticalZoom,
 } from './checks/geometry';
 import { checkGaps, checkMissing } from './checks/missing';
-import { checkMeanMedian, checkOutliers, checkUncertainty } from './checks/summary';
+import { checkGroupSizes, checkMeanMedian, checkOutliers, checkUncertainty, checkZeroVariance } from './checks/summary';
 import type { Analysis, ChartSpec, Dataset, NotEvaluated, VariableMeta } from './types';
 
 /** Checks run in this order; findings are then sorted by kind. */
@@ -27,6 +27,8 @@ export const CHECKS: ((ctx: CheckContext) => CheckOutput)[] = [
   checkOutliers,
   checkMeanMedian,
   checkUncertainty,
+  checkGroupSizes,
+  checkZeroVariance,
   checkUnits,
 ];
 

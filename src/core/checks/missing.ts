@@ -1,6 +1,7 @@
 import { formatDate, formatPercent, listJoin, plural } from '../format';
 import type { ColumnProfile, Finding, NotEvaluated } from '../types';
 import { type CheckContext, type CheckOutput, finding, pass } from './context';
+import { MISSING_DIFFERENTIAL, MISSING_GROUP_SHARE, MISSING_MIN_GROUP_ROWS } from './thresholds';
 
 function col(ctx: CheckContext, name: string): ColumnProfile {
   return ctx.dataset.columns.find((c) => c.name === name)!;
@@ -50,25 +51,80 @@ export function checkMissing(ctx: CheckContext): CheckOutput {
     .slice(0, 6)
     .map(([k, g]) => `${labelOf.get(k) ?? k} ${g.missing} of ${g.total} (${formatPercent(g.missing / g.total, g.missing / g.total < 0.1 ? 1 : 0)})`);
 
+  // How severe is it? A Note is the right tier for a few scattered blanks and
+  // the wrong one for a bar resting on 4% of its rows beside a bar resting on
+  // all of its own. Two conditions escalate, and the finding says which fired.
+  // Groups below MISSING_MIN_GROUP_ROWS rows are excluded from the SHARE tests
+  // only -- their missing rows still count everywhere else -- because a share
+  // computed over three rows is a count wearing a percentage sign.
+  const sizable = [...byGroup.entries()].filter(([, g]) => g.total >= MISSING_MIN_GROUP_ROWS);
+  const shares = sizable.map(([k, g]) => ({ key: k, share: g.missing / g.total, ...g }));
+  const worst = shares.reduce<(typeof shares)[number] | null>((a, b) => (a === null || b.share > a.share ? b : a), null);
+  const best = shares.reduce<(typeof shares)[number] | null>((a, b) => (a === null || b.share < a.share ? b : a), null);
+  const differential = worst && best && shares.length >= 2 ? worst.share - best.share : 0;
+  const heavy = worst !== null && worst.share > MISSING_GROUP_SHARE;
+  const uneven = differential > MISSING_DIFFERENTIAL;
+  const escalate = heavy || uneven;
+  const nameOf = (k: string) => labelOf.get(k) ?? k;
+  // One sentence, not two. When a group is both the heaviest and the far end
+  // of the spread -- which is the common case -- stating each rule separately
+  // repeats the same number three times. The clauses are therefore composed
+  // rather than listed.
+  //
+  // Note the units: `differential` is a difference of two shares, so it is
+  // percentage POINTS, not a percentage. Printing it with a % sign beside two
+  // real percentages invites exactly the confusion this product exists to
+  // catch, so it is spelled out.
+  const points = (d: number) => `${Math.round(d * 100)} percentage points`;
+  let reason = '';
+  if (heavy && uneven && worst && best) {
+    reason =
+      `${nameOf(worst.key)} is missing ${formatPercent(worst.share, 0)} of its ${worst.total} rows, so its summary rests on ` +
+      `${plural(worst.total - worst.missing, 'row')}, while ${nameOf(best.key)} is missing ` +
+      `${best.missing === 0 ? 'none' : formatPercent(best.share, 0)} of its ${best.total}`;
+  } else if (heavy && worst) {
+    reason = `${nameOf(worst.key)} is missing ${formatPercent(worst.share, 0)} of its ${worst.total} rows, so its summary rests on ${plural(worst.total - worst.missing, 'row')}`;
+  } else if (uneven && worst && best) {
+    reason =
+      `completeness differs across the groups by ${points(differential)}: ` +
+      `${nameOf(worst.key)} is missing ${formatPercent(worst.share, 0)} of its rows and ${nameOf(best.key)} ` +
+      `${best.missing === 0 ? 'none' : formatPercent(best.share, 0)}`;
+  }
+
   if (missingY > 0) {
     findings.push(
       finding({
         id: 'missing-y',
-        kind: 'note',
-        title: `${plural(missingY, 'row')} ${missingY === 1 ? 'has' : 'have'} no ${y.label} and ${missingY === 1 ? 'is' : 'are'} left out`,
+        kind: escalate ? 'consider' : 'note',
+        title: escalate
+          ? `${plural(missingY, 'row')} ${missingY === 1 ? 'has' : 'have'} no ${y.label}, and ${uneven ? 'not evenly across the groups' : 'one group loses most of its rows'}`
+          : `${plural(missingY, 'row')} ${missingY === 1 ? 'has' : 'have'} no ${y.label} and ${missingY === 1 ? 'is' : 'are'} left out`,
         observed:
-          breakdown.length > 0
+          (escalate ? `${reason}. ` : '') +
+          (breakdown.length > 0
             ? `By group: ${listJoin(breakdown)}${groupsWithMissing.length > 6 ? `, and ${groupsWithMissing.length - 6} more groups` : ''}.`
             : positionsMissing.length > 0
               ? `At ${listJoin(positionsMissing)}${missingY > positionsMissing.length ? ` and ${missingY - positionsMissing.length} more` : ''}.`
-              : `${missingY} of ${total} rows ${missingY === 1 ? 'is' : 'are'} affected.`,
-        why: 'Summaries are computed from the rows that remain. If values are missing more often in some groups or for some reason related to the value itself, the summaries can shift.',
+              : `${missingY} of ${total} rows ${missingY === 1 ? 'is' : 'are'} affected.`),
+        why: uneven
+          ? 'Summaries are computed from the rows that remain. When some groups lose far more rows than others, the marks are computed from systematically different subsets and the comparison between them, which is what the chart is for, is the part that breaks.'
+          : heavy
+            ? 'Summaries are computed from the rows that remain. A mark built from a small remnant of its group is drawn the same size and weight as one built from a complete group, and nothing in the chart distinguishes them.'
+            : 'Summaries are computed from the rows that remain. If values are missing more often in some groups or for some reason related to the value itself, the summaries can shift.',
         how: [
           'Empty cells and the tokens NA, N/A, NaN, null, None, #N/A, "." and ".." are treated as missing',
           `Rows left out: ${missingY} of ${total}`,
+          ...(sizable.length >= 2
+            ? [
+                `Largest share missing in one group: ${formatPercent(worst!.share, 0)}; smallest: ${formatPercent(best!.share, 0)}; difference ${points(differential)}`,
+                `Raised above a note when one group exceeds ${formatPercent(MISSING_GROUP_SHARE, 0)} missing, or the groups differ by more than ${points(MISSING_DIFFERENTIAL)}; groups under ${MISSING_MIN_GROUP_ROWS} rows are not counted in those two tests`,
+              ]
+            : []),
         ],
-        limits: 'Why values are missing cannot be determined from the file. Missing at random and missing for a reason look the same here.',
-        values: { missingY, total },
+        limits:
+          'Why values are missing cannot be determined from the file. Missing at random and missing for a reason look the same here.' +
+          (escalate ? ' The thresholds that raised this above a note are a judgement, set in src/core/checks/thresholds.ts; the shares above are the measurement.' : ''),
+        values: { missingY, total, worstGroupShare: worst?.share ?? null, differential, escalated: escalate },
       }),
     );
   }

@@ -1,5 +1,72 @@
 # Changelog
 
+## 0.1.0-dev, sixth session (9 December 2026)
+
+The three findings left open in `plotproof/validation.md` after the fifth
+session, all of them cases where the product knew something and did not say it
+loudly enough, or at all. Each needed a number chosen rather than computed.
+
+**Every judgement-call number now lives in `src/core/checks/thresholds.ts`**,
+one per export, each stating what it is, what the consequence is at that level,
+and that it is a judgement rather than a result. The rule they follow is that
+**the information is always disclosed and only the tier is thresholded**: every
+quantity below appears in the finding's text whichever side of the threshold it
+falls, so changing one of these numbers changes how prominent a finding is and
+never whether the reader is told. Nothing in that file can hide anything.
+
+Fixed:
+
+- **Severity did not escalate with the size of a missing-data problem** (§3.4).
+  A bar resting on 4% of its rows beside a bar resting on all of its own was a
+  Note, the lowest actionable tier, sorting below every Consider and carrying
+  the same weight as "1 of 1000 rows is missing". `missing-y` is now raised to
+  a Consider when one group is missing more than **50%** of its own rows, or
+  when the share missing differs across groups by more than **30 percentage
+  points**. The second is the one that matters: missingness spread evenly
+  mostly costs precision, while missingness concentrated in one group means the
+  marks are computed from systematically different subsets, and the comparison
+  between them is what the chart is for. Groups of fewer than 5 rows are left
+  out of those two tests, because a share computed over three rows is a count
+  wearing a percentage sign; their missing rows are still counted and reported
+  everywhere else. The finding states the largest and smallest group shares,
+  the difference between them, and the thresholds applied, at either tier. A
+  difference of two shares is reported in **points**, not as a percentage.
+
+- **Bars of sums or counts over very unequal group sizes drew no comment**
+  (§3.5). A total's height is magnitude multiplied by count and the reader sees
+  only the product, so fifty rows of 10 draw taller than two rows of 200 and
+  the chart says A > B while every observation in A is twenty times smaller.
+  The arithmetic was already present as `stats.n` per mark and nothing said it.
+  A new `group-sizes` check states n for every group whenever the summary is a
+  sum or a count, and raises that from a Note to a Consider when the largest
+  group is more than **3 times** the smallest — the point at which the count
+  alone can account for a threefold difference in height. For `count` it also
+  says the thing that is easy to miss: the bar is a row count and the value
+  column plays no part in it. Both carry the alternative that exposes the
+  hazard, "Show means instead".
+
+- **Zero within-group variance passed everything** (§3.6, the half left open in
+  `dec0a8a`). Six identical values in a group is almost never replication; it
+  is a value filled down a column, a duplicated export, or one figure repeated
+  on every row of a wider table. With intervals requested the chart drew error
+  bars of zero width, which read as a quantity measured with perfect precision,
+  and every other check passed. A new `zero-variance` check raises a Consider
+  for any group of **3 rows or more** whose values are all identical. Two
+  identical values are not remarked on, because at n = 2 replication and
+  duplication cannot be told apart at all. It is a property of the data, so it
+  fires whether or not intervals are drawn, and it states plainly that
+  genuinely identical measurements do occur and that it cannot tell which this
+  is.
+
+Verified, run locally and read: typecheck clean, eslint clean, **129/129** unit
+tests (was 119), build clean, **11/11** Playwright chromium tests. Ten tests
+were added. **Six of the ten fail when the corresponding fix is reverted** —
+two for §3.4, three for §3.5, one for §3.6 — confirmed by reverting each change
+in turn and re-running. The other four assert that the checks do *not* fire on
+balanced groups, on scattered missingness, on a group of two identical values
+and on means and medians; they pass either way and prove only that the fixes do
+not over-fire.
+
 ## 0.1.0-dev, fifth session (4 December 2026)
 
 Two findings from the 29 November validation pass, both cases of the product

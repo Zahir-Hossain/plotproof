@@ -5,6 +5,7 @@ import { MIN_OBSERVATIONS_FOR_OUTLIERS } from '../stats/robust';
 import { formatPercent, listJoin, plural } from '../format';
 import type { Alternative, Finding, Mark, MarkStats, NotEvaluated } from '../types';
 import { type CheckContext, type CheckOutput, REFS, finding, fp, fr, fv, pass } from './context';
+import { COUNT_IMBALANCE, ZERO_VARIANCE_MIN_N } from './thresholds';
 
 const EMPTY: CheckOutput = { findings: [], notEvaluated: [] };
 
@@ -404,4 +405,141 @@ export function checkUncertainty(ctx: CheckContext): CheckOutput {
     }),
   );
   return { findings, notEvaluated: [] };
+}
+
+
+/**
+ * Totals and counts: how many rows each bar is built from.
+ *
+ * `plotproof/validation.md` §3.5. For a sum, a bar's height is magnitude
+ * multiplied by count and the reader sees only the product: fifty rows of 10
+ * draw taller than two rows of 200, so the chart says A > B while every
+ * observation in A is twenty times smaller. The arithmetic was already here --
+ * `stats.n` per mark -- and nothing said it.
+ *
+ * `count` has the mirror problem. The bar IS the row count, which is honest,
+ * but the value column plays no part in the height and a reader who chose the
+ * column expects it to.
+ *
+ * The n per group is stated whatever the imbalance; only the tier depends on
+ * COUNT_IMBALANCE.
+ */
+export function checkGroupSizes(ctx: CheckContext): CheckOutput {
+  const { spec, model, y } = ctx;
+  if (spec.kind === 'line') return EMPTY;
+  if (spec.aggregate !== 'sum' && spec.aggregate !== 'count') return EMPTY;
+  const marks = model.marks;
+  if (marks.length < 2) return EMPTY;
+
+  const ns = marks.map((m) => m.stats.n);
+  const hi = maxOf(ns)!;
+  const lo = minOf(ns)!;
+  const ratio = lo > 0 ? hi / lo : Infinity;
+  const biggest = marks.find((m) => m.stats.n === hi)!;
+  const smallest = marks.find((m) => m.stats.n === lo)!;
+  const how = marks.slice(0, 8).map((m) => `${m.label}: n = ${m.stats.n}`);
+  if (marks.length > 8) how.push(`and ${marks.length - 8} more groups`);
+  how.push(
+    `Largest group ${hi} rows, smallest ${lo}; ratio ${lo > 0 ? fr(ratio) : 'undefined, a group has no rows'}`,
+    `Raised above a note when that ratio exceeds ${COUNT_IMBALANCE}`,
+  );
+
+  const uneven = ratio > COUNT_IMBALANCE;
+
+  if (spec.aggregate === 'count') {
+    return {
+      findings: [
+        finding({
+          id: 'group-sizes',
+          kind: uneven ? 'consider' : 'note',
+          title: `Each bar is a row count, not a ${y.label}`,
+          observed: `${biggest.label} has ${hi} rows and ${smallest.label} has ${lo}.${uneven ? ` The tallest bar is ${fr(ratio)} times the shortest purely because of how many rows each group has.` : ''}`,
+          why: `The height of each bar is how many rows fall in that group. The values in ${y.label} are not used at all, so a group of many small values outranks a group of few large ones by construction.`,
+          how,
+          limits: 'Whether the number of rows per group is itself meaningful depends on how the data were collected, which the file does not say. An uneven count can be the finding or can be an artefact of sampling.',
+          marks: [biggest.key, smallest.key],
+          alternatives: [
+            { label: 'Show means instead', patch: { aggregate: 'mean' } },
+            { label: 'Show medians instead', patch: { aggregate: 'median' } },
+          ],
+          values: { largestN: hi, smallestN: lo, ratio: lo > 0 ? ratio : null },
+        }),
+      ],
+      notEvaluated: [],
+    };
+  }
+
+  return {
+    findings: [
+      finding({
+        id: 'group-sizes',
+        kind: uneven ? 'consider' : 'note',
+        title: uneven
+          ? `The groups behind these totals are very different sizes (${hi} rows against ${lo})`
+          : `Each total is the sum of a different number of rows`,
+        observed: `${biggest.label} totals ${hi} rows and ${smallest.label} totals ${lo}.${uneven ? ` ${biggest.label} would draw ${fr(ratio)} times ${smallest.label} even if every observation in both were identical.` : ''}`,
+        why: 'A total is magnitude multiplied by count, and a bar shows only the product. Two bars of the same height can mean a few large values or many small ones, and the chart cannot distinguish them.',
+        how,
+        limits: 'A larger group can be the real finding rather than a flaw. This check reports the group sizes; whether they should differ is a question about the data, not about the chart.',
+        marks: [biggest.key, smallest.key],
+        alternatives: [
+          { label: 'Show means instead', patch: { aggregate: 'mean' } },
+          { label: 'Show the observations', patch: { showObservations: true } },
+        ],
+        values: { largestN: hi, smallestN: lo, ratio: lo > 0 ? ratio : null },
+      }),
+    ],
+    notEvaluated: [],
+  };
+}
+
+/**
+ * Groups in which every value is identical.
+ *
+ * `plotproof/validation.md` §3.6, the half left open after `dec0a8a`. Six
+ * identical values in a group is almost never real replication: it is a
+ * fill-down, a duplicated export, or one value repeated per row from a wider
+ * table. The chart draws an interval of zero width, which reads as a quantity
+ * measured with perfect precision, and every other check passes.
+ *
+ * The outlier half of §3.6 was fixed in `dec0a8a`: the screen now reports the
+ * spread estimate it used and returns Not-evaluated when no screened group has
+ * any spread. This is the other half -- saying that the data itself has the
+ * shape, whether or not intervals were asked for.
+ */
+export function checkZeroVariance(ctx: CheckContext): CheckOutput {
+  const { spec, model, y } = ctx;
+  if (spec.kind === 'line') return EMPTY;
+  const flat = model.marks.filter((m) => m.stats.n >= ZERO_VARIANCE_MIN_N && m.stats.sd === 0);
+  if (flat.length === 0) return EMPTY;
+
+  const drawn = spec.aggregate === 'mean' && spec.interval !== 'none';
+  const how = flat.slice(0, 6).map((m) => `${m.label}: ${m.stats.n} rows, every value ${fp(m.stats.mean)}, sd = 0`);
+  if (flat.length > 6) how.push(`and ${flat.length - 6} more groups`);
+  how.push(`Reported for groups of ${ZERO_VARIANCE_MIN_N} rows or more; two identical values are not remarked on`);
+
+  return {
+    findings: [
+      finding({
+        id: 'zero-variance',
+        kind: 'consider',
+        title: `${plural(flat.length, 'group')} ${flat.length === 1 ? 'has' : 'have'} no variation at all in ${y.label}`,
+        observed:
+          `${listJoin(flat.slice(0, 4).map((m) => `${m.label} (${m.stats.n} rows, all ${fv(ctx, m.stats.mean)})`))}${flat.length > 4 ? `, and ${flat.length - 4} more` : ''}.` +
+          (drawn ? ' Their intervals are drawn with zero width.' : ''),
+        why:
+          'Several rows carrying exactly the same value is rarely replication. It is usually a value filled down a column, a duplicated export, or one figure repeated on every row of a wider table.' +
+          (drawn
+            ? ' An interval of zero width reads as a quantity measured with perfect precision, which is the opposite of what a repeated value shows.'
+            : ''),
+        how,
+        limits:
+          'Genuinely identical measurements do occur, especially for counts, rounded readings and anything recorded to few digits. This check reports the shape; it cannot tell replication from duplication, and the file does not say which it is.',
+        marks: flat.map((m) => m.key),
+        alternatives: [{ label: 'Show the observations', patch: { showObservations: true } }],
+        values: { groups: flat.length, intervalsDrawn: drawn },
+      }),
+    ],
+    notEvaluated: [],
+  };
 }

@@ -100,6 +100,16 @@ Whether zero means "none" of the quantity cannot be read from numbers. The user 
 
 Rows without a value are counted and broken down by group (or listed by position for lines). Non numeric entries are a Consider, because entries such as "<5" often mean censored or annotated values and dropping them can bias a summary in one direction.
 
+`missing-y` is a Note by default and is raised to a Consider in two cases: when one group is missing more than 50% of its own rows, so its mark is built from a minority of the group while its neighbours are not; or when the share missing differs across groups by more than 30 percentage points (a difference of two shares is reported in points, not as a percentage). The second is the one that matters — missingness spread evenly across groups mostly costs precision, while missingness concentrated in one group means the marks are computed from systematically different subsets and the comparison between them is what breaks. Groups of fewer than 5 rows are excluded from those two tests, because a share computed over three rows is a count wearing a percentage sign; their missing rows are still counted and reported everywhere else. The finding states the largest and smallest group shares, the difference, and the thresholds that were applied, whichever tier it lands in.
+
+### Group sizes behind totals and counts (`group-sizes`)
+
+For bar and dot charts whose summary is `sum` or `count`. A total's height is magnitude multiplied by count and the reader sees only the product, so fifty rows of 10 draw taller than two rows of 200 — group A outranks B while every observation in A is twenty times smaller. The check states n for each group and is raised from a Note to a Consider when the largest group is more than 3 times the smallest, which is the point at which the count alone can account for a threefold difference in height. For `count`, the mirror problem: the bar is the row count and the value column plays no part in it, which the finding says. Means and medians are not affected and the check does not run for them.
+
+### Groups with no variation (`zero-variance`)
+
+Any group of 3 rows or more whose values are all identical is a Consider. Several rows carrying exactly the same value is rarely replication; in practice it is a value filled down a column, a duplicated export, or one figure repeated on every row of a wider table. When the chart shows means with intervals, such a group draws an interval of zero width, which reads as a quantity measured with perfect precision. Two identical values are not remarked on, because at n = 2 replication and duplication cannot be told apart at all. This is a data shape, so the check fires whether or not intervals are drawn. Genuinely identical measurements do occur — counts, rounded readings, values recorded to few digits — and the finding says so; it reports the shape and does not claim the data are wrong.
+
 ### Missing periods in a series (`gaps`)
 
 For line charts with a date or numeric x, PlotProof infers the regular step: the median spacing between consecutive points, with calendar months handled as months. The series counts as regular when at least 80% of spacings are whole multiples of the step and at least half equal it exactly. A gap is any step larger than the expected one. Missing positions are reported, distinguishing rows present with an empty value from rows absent from the file. A line drawn across gaps is a Consider; a line broken at gaps is a Note. Otherwise spacing is treated as irregular and gaps are not evaluated.
@@ -122,6 +132,10 @@ For bar and dot charts of means or medians, compares the order of the groups und
 For charts of means: n per group, 95% intervals, and a Welch interval for the difference between each pair of neighbouring groups (ranked by value). If the chart shows no intervals and some neighbouring pair's interval includes zero, the order of that pair is not established by the data: Consider. Error bars of ±1 SD or ±1 SE get a Note on what they represent. Groups with one observation are a Consider. Uncertainty for medians, sums and counts is listed under Not evaluated.
 
 Assumptions, stated in the finding: independent observations, roughly normal sampling distribution of the means, no correction for multiple comparisons. Repeated measures, clustered samples and survey weights need other methods.
+
+### Thresholds
+
+Most of PlotProof's output is arithmetic and needs no threshold. Three checks have to decide how loudly to speak, and that is a judgement about when a reader would be misled rather than a result. Every such number lives in `src/core/checks/thresholds.ts` with its rationale, so it can be found and argued with in one place. **The information is always disclosed; only the tier is thresholded** — each quantity appears in the finding's text whatever the threshold does, so changing one of these numbers changes how prominent a finding is and never whether the reader is told.
 
 ## Always not evaluated
 
