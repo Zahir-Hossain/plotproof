@@ -22,21 +22,33 @@ export function checkMissing(ctx: CheckContext): CheckOutput {
   // Breakdown of rows without a y value, by x group, for bar and dot charts.
   const xCol = col(ctx, spec.x);
   const yCol = col(ctx, spec.y);
-  const byGroup = new Map<string, { missing: number; total: number }>();
+  // Three tallies per group, not one. A blank and an entry like "<5" are
+  // different facts about the source and get different findings, but they have
+  // the SAME consequence for the drawn mark: the row does not reach it. The
+  // share tests below therefore run on `unusable`, while `missing` and
+  // `unparseable` stay separate for the text. Counting only blanks here let a
+  // group lose nine rows in ten to "<5" and register as fully complete.
+  const byGroup = new Map<string, { missing: number; unparseable: number; total: number }>();
   const unparseableRows = new Set(yCol.unparseableRows);
   if (spec.kind !== 'line' || xCol.type === 'category') {
     for (let r = 0; r < ctx.dataset.rowCount; r++) {
       const x = xCol.values[r];
       if (x === null || x === undefined) continue;
       const key = String(x);
-      const g = byGroup.get(key) ?? { missing: 0, total: 0 };
+      const g = byGroup.get(key) ?? { missing: 0, unparseable: 0, total: 0 };
       g.total++;
-      if (yCol.values[r] === null && !unparseableRows.has(r)) g.missing++;
+      if (unparseableRows.has(r)) g.unparseable++;
+      else if (yCol.values[r] === null) g.missing++;
       byGroup.set(key, g);
     }
   }
+  const unusableOf = (g: { missing: number; unparseable: number }) => g.missing + g.unparseable;
+  // Rows that actually reach the mark, read off the model rather than inferred
+  // by subtraction. `total - missing` ignores unparseable rows and outlier
+  // exclusion, and this number is a specific claim about the drawn mark.
+  const retainedOf = new Map(model.marks.map((m) => [m.key, m.stats.n]));
   const labelOf = new Map(model.marks.map((m) => [m.key, m.label]));
-  const groupsWithMissing = [...byGroup.entries()].filter(([, g]) => g.missing > 0);
+  const groupsWithMissing = [...byGroup.entries()].filter(([, g]) => unusableOf(g) > 0);
   // For a positional line, name the positions instead of grouping.
   const positionsMissing: string[] = [];
   if (byGroup.size === 0) {
@@ -49,7 +61,12 @@ export function checkMissing(ctx: CheckContext): CheckOutput {
   }
   const breakdown = groupsWithMissing
     .slice(0, 6)
-    .map(([k, g]) => `${labelOf.get(k) ?? k} ${g.missing} of ${g.total} (${formatPercent(g.missing / g.total, g.missing / g.total < 0.1 ? 1 : 0)})`);
+    .map(([k, g]) => {
+      const u = unusableOf(g);
+      const share = u / g.total;
+      const split = g.unparseable > 0 && g.missing > 0 ? ` — ${g.missing} blank, ${g.unparseable} not a number` : g.unparseable > 0 ? ' — not a number' : '';
+      return `${labelOf.get(k) ?? k} ${u} of ${g.total} (${formatPercent(share, share < 0.1 ? 1 : 0)})${split}`;
+    });
 
   // How severe is it? A Note is the right tier for a few scattered blanks and
   // the wrong one for a bar resting on 4% of its rows beside a bar resting on
@@ -58,12 +75,15 @@ export function checkMissing(ctx: CheckContext): CheckOutput {
   // only -- their missing rows still count everywhere else -- because a share
   // computed over three rows is a count wearing a percentage sign.
   const sizable = [...byGroup.entries()].filter(([, g]) => g.total >= MISSING_MIN_GROUP_ROWS);
-  const shares = sizable.map(([k, g]) => ({ key: k, share: g.missing / g.total, ...g }));
+  const shares = sizable.map(([k, g]) => ({ key: k, share: unusableOf(g) / g.total, ...g }));
   const worst = shares.reduce<(typeof shares)[number] | null>((a, b) => (a === null || b.share > a.share ? b : a), null);
   const best = shares.reduce<(typeof shares)[number] | null>((a, b) => (a === null || b.share < a.share ? b : a), null);
-  const differential = worst && best && shares.length >= 2 ? worst.share - best.share : 0;
+  // null, not 0, when fewer than two groups are big enough to compare. Zero is
+  // a measurement meaning "the groups are equally complete"; this is the
+  // absence of one, and the skip is disclosed in `how` either way.
+  const differential = worst && best && shares.length >= 2 ? worst.share - best.share : null;
   const heavy = worst !== null && worst.share > MISSING_GROUP_SHARE;
-  const uneven = differential > MISSING_DIFFERENTIAL;
+  const uneven = differential !== null && differential > MISSING_DIFFERENTIAL;
   const escalate = heavy || uneven;
   const nameOf = (k: string) => labelOf.get(k) ?? k;
   // One sentence, not two. When a group is both the heaviest and the far end
@@ -79,17 +99,36 @@ export function checkMissing(ctx: CheckContext): CheckOutput {
   let reason = '';
   if (heavy && uneven && worst && best) {
     reason =
-      `${nameOf(worst.key)} is missing ${formatPercent(worst.share, 0)} of its ${worst.total} rows, so its summary rests on ` +
-      `${plural(worst.total - worst.missing, 'row')}, while ${nameOf(best.key)} is missing ` +
-      `${best.missing === 0 ? 'none' : formatPercent(best.share, 0)} of its ${best.total}`;
+      `${nameOf(worst.key)} has no usable ${y.label} in ${formatPercent(worst.share, 0)} of its ${worst.total} rows, so its summary rests on ` +
+      `${plural(retainedOf.get(worst.key) ?? worst.total - unusableOf(worst), 'row')}, while ${nameOf(best.key)} is missing ` +
+      `${unusableOf(best) === 0 ? 'none' : formatPercent(best.share, 0)} of its ${best.total}`;
   } else if (heavy && worst) {
-    reason = `${nameOf(worst.key)} is missing ${formatPercent(worst.share, 0)} of its ${worst.total} rows, so its summary rests on ${plural(worst.total - worst.missing, 'row')}`;
+    reason = `${nameOf(worst.key)} has no usable ${y.label} in ${formatPercent(worst.share, 0)} of its ${worst.total} rows, so its summary rests on ${plural(retainedOf.get(worst.key) ?? worst.total - unusableOf(worst), 'row')}`;
   } else if (uneven && worst && best) {
     reason =
-      `completeness differs across the groups by ${points(differential)}: ` +
-      `${nameOf(worst.key)} is missing ${formatPercent(worst.share, 0)} of its rows and ${nameOf(best.key)} ` +
-      `${best.missing === 0 ? 'none' : formatPercent(best.share, 0)}`;
+      `completeness differs across the groups by ${points(differential!)}: ` +
+      `${nameOf(worst.key)} has no usable ${y.label} in ${formatPercent(worst.share, 0)} of its rows and ${nameOf(best.key)} ` +
+      `${unusableOf(best) === 0 ? 'none' : formatPercent(best.share, 0)}`;
   }
+
+  // The escalation rule and its inputs are disclosed whether or not the tests
+  // could run, because "we did not test this" and "we tested and it was fine"
+  // are different things to a reader and were previously indistinguishable.
+  const escalationHow =
+    sizable.length >= 2
+      ? [
+          `Largest share of unusable rows in one group: ${formatPercent(worst!.share, 0)}; smallest: ${formatPercent(best!.share, 0)}; difference ${points(differential!)}`,
+          `Raised above a note when one group exceeds ${formatPercent(MISSING_GROUP_SHARE, 0)} unusable, or the groups differ by more than ${points(MISSING_DIFFERENTIAL)}; groups under ${MISSING_MIN_GROUP_ROWS} rows are not counted in those two tests`,
+        ]
+      : [
+          `Fewer than two groups have ${MISSING_MIN_GROUP_ROWS} rows or more, so the share and difference tests were not run; the per-group counts above are the measurement`,
+        ];
+  const groupValues = {
+    worstGroupShare: worst?.share ?? null,
+    differential,
+    escalated: escalate,
+    shareTestsRun: sizable.length >= 2,
+  };
 
   if (missingY > 0) {
     findings.push(
@@ -114,17 +153,13 @@ export function checkMissing(ctx: CheckContext): CheckOutput {
         how: [
           'Empty cells and the tokens NA, N/A, NaN, null, None, #N/A, "." and ".." are treated as missing',
           `Rows left out: ${missingY} of ${total}`,
-          ...(sizable.length >= 2
-            ? [
-                `Largest share missing in one group: ${formatPercent(worst!.share, 0)}; smallest: ${formatPercent(best!.share, 0)}; difference ${points(differential)}`,
-                `Raised above a note when one group exceeds ${formatPercent(MISSING_GROUP_SHARE, 0)} missing, or the groups differ by more than ${points(MISSING_DIFFERENTIAL)}; groups under ${MISSING_MIN_GROUP_ROWS} rows are not counted in those two tests`,
-              ]
-            : []),
+          ...(unparseableY > 0 ? [`A further ${unparseableY} ${unparseableY === 1 ? 'row carries an entry that is' : 'rows carry entries that are'} not a number; those rows count as unusable in the shares below`] : []),
+          ...escalationHow,
         ],
         limits:
           'Why values are missing cannot be determined from the file. Missing at random and missing for a reason look the same here.' +
           (escalate ? ' The thresholds that raised this above a note are a judgement, set in src/core/checks/thresholds.ts; the shares above are the measurement.' : ''),
-        values: { missingY, total, worstGroupShare: worst?.share ?? null, differential, escalated: escalate },
+        values: { missingY, unparseableY, total, ...groupValues },
       }),
     );
   }
@@ -136,11 +171,23 @@ export function checkMissing(ctx: CheckContext): CheckOutput {
         id: 'unparseable-y',
         kind: 'consider',
         title: `${plural(unparseableY, `${y.label} entry`, `${y.label} entries`)} ${unparseableY === 1 ? 'is' : 'are'} not a number and ${unparseableY === 1 ? 'is' : 'are'} left out`,
-        observed: `For example ${listJoin(examples)}.`,
+        observed:
+          `For example ${listJoin(examples)}.` +
+          // Without this the whole group-level picture was invisible whenever
+          // the unusable rows happened to be unparseable rather than blank: an
+          // identical chart escalated with blanks and said nothing with "<5".
+          (escalate && reason ? ` ${reason[0]!.toUpperCase()}${reason.slice(1)}.` : '') +
+          (breakdown.length > 0
+            ? ` By group: ${listJoin(breakdown)}${groupsWithMissing.length > 6 ? `, and ${groupsWithMissing.length - 6} more groups` : ''}.`
+            : ''),
         why: 'Entries such as "<5", "12*" or "n.s." often mean a value was censored, estimated or annotated at the source. Dropping them can bias a summary in one direction, for instance when every "<5" is a small value.',
-        how: ['A cell counts as a number if it matches a plain decimal or scientific notation, with optional thousands separators'],
+        how: [
+          'A cell counts as a number if it matches a plain decimal or scientific notation, with optional thousands separators',
+          `Entries that are not a number: ${unparseableY} of ${total}`,
+          ...escalationHow,
+        ],
         limits: 'PlotProof does not guess what the original entries mean. Check the source and decide how to code them.',
-        values: { unparseableY },
+        values: { unparseableY, total, ...groupValues },
       }),
     );
   }

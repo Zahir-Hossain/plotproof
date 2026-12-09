@@ -75,5 +75,13 @@ export const COUNT_IMBALANCE = 3;
  * a wider table. Three is the smallest n at which the shape is informative.
  * This one is close to a result rather than a judgement: at n = 2 the check
  * could not distinguish replication from duplication at all.
+ *
+ * Below this number the shape is still reported, which is what keeps the rule
+ * above true. Two identical values drawn with an interval get a note saying the
+ * interval has zero width; with no interval drawn they get a Not-evaluated
+ * entry. Until 10 December 2026 this threshold returned silently instead, which
+ * meant the one case the check exists for -- an error bar of literally zero
+ * width on screen -- was reported nowhere. A threshold may set the tier; it may
+ * not decide whether the reader is told.
  */
 export const ZERO_VARIANCE_MIN_N = 3;

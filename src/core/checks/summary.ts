@@ -120,7 +120,22 @@ export function checkOutliers(ctx: CheckContext): CheckOutput {
   const biggest = [...affected].sort(
     (a, b) => Math.abs(b.other - b.now) / Math.abs(b.now || 1) - Math.abs(a.other - a.now) / Math.abs(a.now || 1),
   )[0]!;
-  const change = (biggest.other - biggest.now) / Math.abs(biggest.now);
+  // A relative change needs a baseline that can be divided by. At a group mean
+  // of exactly zero the ratio is Infinity, which printed as "+Infinity%" in the
+  // prose and became null in the JSON export of the same finding -- two
+  // different answers to one question. A sign change makes the percentage
+  // uninterpretable rather than undefined: the magnitude can fall while the
+  // signed ratio reads positive, so the number is suppressed and the absolute
+  // change is given instead. The absolute change is always available.
+  const absChange = biggest.other - biggest.now;
+  const baselineUsable = biggest.now !== 0 && Math.sign(biggest.other) === Math.sign(biggest.now);
+  const change = baselineUsable ? absChange / Math.abs(biggest.now) : null;
+  const changeText =
+    change !== null
+      ? `${change > 0 ? '+' : ''}${formatPercent(change, 1)}`
+      : biggest.now === 0
+        ? `a change of ${fv(ctx, absChange)}; no percentage, because the ${spec.aggregate} is zero`
+        : `a change of ${fv(ctx, absChange)}; no percentage, because the ${spec.aggregate} changes sign`;
   const extreme = all
     .flatMap((g) => g.flagged.map((o) => ({ o, label: g.mark.label })))
     .sort((a, b) => Math.abs(b.o.score) - Math.abs(a.o.score))[0]!;
@@ -133,8 +148,8 @@ export function checkOutliers(ctx: CheckContext): CheckOutput {
   }
   const agg = spec.aggregate;
   const observed = excluding
-    ? `Including them would change the ${agg} of ${biggest.label} from ${fv(ctx, biggest.now)} to ${fv(ctx, biggest.other)} (${change > 0 ? '+' : ''}${formatPercent(change, 1)}). ${orderText}`
-    : `The most extreme is ${fv(ctx, extreme.o.y)} in ${extreme.label} (M = ${fr(extreme.o.score)}). Leaving the flagged values out would change the ${agg} of ${biggest.label} from ${fv(ctx, biggest.now)} to ${fv(ctx, biggest.other)} (${change > 0 ? '+' : ''}${formatPercent(change, 1)}). ${orderText}`;
+    ? `Including them would change the ${agg} of ${biggest.label} from ${fv(ctx, biggest.now)} to ${fv(ctx, biggest.other)} (${changeText}). ${orderText}`
+    : `The most extreme is ${fv(ctx, extreme.o.y)} in ${extreme.label} (M = ${fr(extreme.o.score)}). Leaving the flagged values out would change the ${agg} of ${biggest.label} from ${fv(ctx, biggest.now)} to ${fv(ctx, biggest.other)} (${changeText}). ${orderText}`;
 
   const alternatives: Alternative[] = excluding
     ? [{ label: 'Include the flagged observations', patch: { outliers: 'include' } }]
@@ -333,8 +348,16 @@ export function checkUncertainty(ctx: CheckContext): CheckOutput {
     return { hi, lo, w };
   });
   const unresolved = pairs.filter((p) => p.w && p.w.includesZero);
+  // A pair with no computable Welch interval -- two zero-variance groups, say --
+  // is neither resolved nor unresolved. It used to vanish from both lists, so
+  // `unresolved.length === 0` read as "every pair is separated" when in fact no
+  // pair had been evaluated at all.
+  const computable = pairs.filter((p) => p.w);
+  const notComputable = pairs.length - computable.length;
   const halfWidths = estimable.map((m) => (m.stats.ciUpper! - m.stats.ciLower!) / 2);
-  const ns = estimable.map((m) => m.stats.n);
+  // Every mark, not just the estimable ones: a group of n = 1 is still drawn,
+  // and "each bar summarizes 3 observations" was false whenever one did not.
+  const ns = marks.map((m) => m.stats.n);
   const nText = minOf(ns) === maxOf(ns) ? `${minOf(ns)}` : `${minOf(ns)} to ${maxOf(ns)}`;
   const hwText =
     halfWidths.length === 1 || Math.abs(minOf(halfWidths) - maxOf(halfWidths)) < 1e-12
@@ -357,7 +380,25 @@ export function checkUncertainty(ctx: CheckContext): CheckOutput {
   ];
   const limits =
     'Assumes independent observations and roughly normal sampling distributions of the means. Pairs are not adjusted for multiple comparisons. Repeated measurements on the same subjects, clustered samples or survey weights need a different method.';
-  const values = { minN: minOf(ns), maxN: maxOf(ns), unresolvedPairs: unresolved.length, pairs: pairs.length };
+  const notComputableText =
+    notComputable > 0
+      ? ` ${plural(notComputable, 'neighbouring pair')} could not be compared, because at least one group of the pair has no variation to estimate from.`
+      : '';
+  // The claim is made only over pairs that were actually evaluated, and says so.
+  const separationText =
+    computable.length === 0
+      ? ` No pair of neighbouring groups could be compared.${notComputableText.replace(' could not be compared, because at least one group of the pair has no variation to estimate from.', ' has a group with no variation to estimate from.')}`
+      : notComputable > 0
+        ? ` The ${plural(computable.length, 'pair')} that could be compared ${computable.length === 1 ? 'is' : 'are'} separated by more than ${computable.length === 1 ? 'its' : 'their'} uncertainty.${notComputableText}`
+        : ' Every pair of neighbouring groups is separated by more than its uncertainty.';
+  const values = {
+    minN: minOf(ns),
+    maxN: maxOf(ns),
+    unresolvedPairs: unresolved.length,
+    resolvedPairs: computable.length - unresolved.length,
+    notComputablePairs: notComputable,
+    pairs: pairs.length,
+  };
   const markKeys = [...new Set(unresolved.flatMap((p) => [p.hi.key, p.lo.key]))];
 
   if (spec.interval === 'none') {
@@ -370,7 +411,7 @@ export function checkUncertainty(ctx: CheckContext): CheckOutput {
         title: unresolved.length
           ? `No uncertainty shown, and ${plural(unresolved.length, 'neighbouring pair')} ${unresolved.length === 1 ? 'is' : 'are'} not distinguishable`
           : 'No uncertainty shown',
-        observed: `Each ${spec.kind === 'bar' ? 'bar' : 'dot'} summarizes ${nText} observations. The 95% confidence intervals of the means are ${hwText}.${pairText ? ` ${pairText}` : ' Every pair of neighbouring groups is separated by more than its uncertainty.'}`,
+        observed: `Each ${spec.kind === 'bar' ? 'bar' : 'dot'} summarizes ${nText} observations. The 95% confidence intervals of the means are ${hwText}.${pairText ? ` ${pairText}${notComputableText}` : separationText}`,
         why: 'Without intervals, every difference between bars looks equally certain. Readers then rank groups whose order the data cannot settle.',
         how,
         limits,
@@ -394,7 +435,7 @@ export function checkUncertainty(ctx: CheckContext): CheckOutput {
       id: 'uncertainty',
       kind: 'note',
       title: spec.interval === 'ci95' ? '95% intervals are shown' : spec.interval === 'sd' ? 'Error bars show the spread, not the uncertainty' : 'Error bars show ±1 standard error',
-      observed: `${shownText}${pairText ? ` ${pairText} Overlap of two intervals is not itself a test; the interval for the difference is.` : ''}`,
+      observed: `${shownText}${pairText ? ` ${pairText} Overlap of two intervals is not itself a test; the interval for the difference is.${notComputableText}` : notComputable > 0 ? notComputableText : ''}`,
       why: 'Readers interpret error bars differently depending on what they represent, so the caption needs to say which kind they are.',
       how,
       limits,
@@ -511,9 +552,51 @@ export function checkZeroVariance(ctx: CheckContext): CheckOutput {
   const { spec, model, y } = ctx;
   if (spec.kind === 'line') return EMPTY;
   const flat = model.marks.filter((m) => m.stats.n >= ZERO_VARIANCE_MIN_N && m.stats.sd === 0);
-  if (flat.length === 0) return EMPTY;
-
   const drawn = spec.aggregate === 'mean' && spec.interval !== 'none';
+  // Groups with identical values but too few rows to remark on. `thresholds.ts`
+  // promises that the information is always disclosed and only the tier is
+  // thresholded; returning EMPTY here broke that promise, and broke it in the
+  // one case the check exists for -- at n = 2 with intervals on, the chart
+  // draws an error bar of literally zero width and nothing said so.
+  const belowN = model.marks.filter((m) => m.stats.n >= 2 && m.stats.n < ZERO_VARIANCE_MIN_N && m.stats.sd === 0);
+  if (flat.length === 0) {
+    if (belowN.length === 0) return EMPTY;
+    const names = listJoin(belowN.slice(0, 4).map((m) => `${m.label} (${m.stats.n} rows, all ${fv(ctx, m.stats.mean)})`));
+    const more = belowN.length > 4 ? `, and ${belowN.length - 4} more` : '';
+    if (drawn) {
+      return {
+        findings: [
+          finding({
+            id: 'zero-variance',
+            kind: 'note',
+            title: `${plural(belowN.length, 'group')} ${belowN.length === 1 ? 'has' : 'have'} an interval of zero width`,
+            observed: `${names}${more}. Their intervals are drawn with zero width.`,
+            why: 'An interval of zero width reads as a quantity measured with perfect precision. Here it means only that the group\'s values are identical, which at two rows is as likely to be a duplicated row as a real replication.',
+            how: [
+              ...belowN.slice(0, 6).map((m) => `${m.label}: ${m.stats.n} rows, every value ${fp(m.stats.mean)}, sd = 0`),
+              `Reported as a note rather than a Consider below ${ZERO_VARIANCE_MIN_N} rows: at two identical values replication and duplication cannot be told apart`,
+            ],
+            limits: 'This check reports the shape; it cannot tell replication from duplication, and the file does not say which it is.',
+            marks: belowN.map((m) => m.key),
+            alternatives: [{ label: 'Show the observations', patch: { showObservations: true } }],
+            values: { groups: belowN.length, intervalsDrawn: drawn, belowThreshold: true },
+          }),
+        ],
+        notEvaluated: [],
+      };
+    }
+    return {
+      findings: [],
+      notEvaluated: [
+        {
+          id: 'zero-variance',
+          title: `Groups with no variation in ${y.label}`,
+          reason: `${names}${more} ${belowN.length === 1 ? 'has' : 'have'} identical values, but fewer than ${ZERO_VARIANCE_MIN_N} rows, which is too few to tell replication from duplication.`,
+        },
+      ],
+    };
+  }
+
   const how = flat.slice(0, 6).map((m) => `${m.label}: ${m.stats.n} rows, every value ${fp(m.stats.mean)}, sd = 0`);
   if (flat.length > 6) how.push(`and ${flat.length - 6} more groups`);
   how.push(`Reported for groups of ${ZERO_VARIANCE_MIN_N} rows or more; two identical values are not remarked on`);
