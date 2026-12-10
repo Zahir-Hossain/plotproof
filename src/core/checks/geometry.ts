@@ -1,6 +1,6 @@
 import { formatPercent, listJoin, plural } from '../format';
 import { maxOf, minOf } from '../stats/descriptive';
-import type { Alternative, Finding, Mark } from '../types';
+import type { Alternative, Finding, Mark, NotEvaluated } from '../types';
 import { type CheckContext, type CheckOutput, REFS, finding, fp, fr, fv, pass } from './context';
 
 const EMPTY: CheckOutput = { findings: [], notEvaluated: [] };
@@ -171,6 +171,22 @@ export function checkLogBars(ctx: CheckContext): CheckOutput {
   }
   const lo = minOf(vals);
   const hi = maxOf(vals);
+  if (lo === hi) {
+    // log(hi/f) / log(lo/f) is identically 1 for every floor when the bars are
+    // equal, so the finding's whole argument -- watch this number move when the
+    // floor moves -- cannot be made. The floor is still arbitrary; say that
+    // without offering a ratio as the evidence.
+    return {
+      findings: [],
+      notEvaluated: [
+        {
+          id: 'log-bars',
+          title: 'How much the logarithmic floor changes the bar lengths',
+          reason: `Every bar above the axis floor has the same value (${fv(ctx, hi)}), so the drawn ratio is 1 wherever the floor is put and there is no change in length to measure. The floor (${fv(ctx, floor)}) is still an arbitrary choice.`,
+        },
+      ],
+    };
+  }
   const ratioAt = (f: number) => Math.log(hi / f) / Math.log(lo / f);
   const now = ratioAt(floor);
   const lower = ratioAt(floor / 10);
@@ -240,7 +256,12 @@ export function checkHiddenValues(ctx: CheckContext): CheckOutput {
   const marks = model.marks;
   if (marks.length === 0) return EMPTY;
   const findings: Finding[] = [];
-  const names = (ms: Mark[]) => listJoin(ms.slice(0, 4).map((m) => `${m.label} (${fv(ctx, m.value)})`)) + (ms.length > 4 ? ` and ${ms.length - 4} more` : '');
+  // `listJoin` already supplies the final "and", so appending " and N more"
+  // produced "A (1), B (2), C (3) and D (4) and 2 more".
+  const names = (ms: Mark[]) => {
+    const shown = ms.slice(0, 4).map((m) => `${m.label} (${fv(ctx, m.value)})`);
+    return ms.length > 4 ? `${shown.join(', ')}, and ${ms.length - 4} more` : listJoin(shown);
+  };
 
   const nonPositive = marks.filter((m) => m.visibility === 'nonpositive-log');
   if (nonPositive.length) {
@@ -296,10 +317,31 @@ export function checkHiddenValues(ctx: CheckContext): CheckOutput {
     );
   }
 
-  if (findings.length === 0) {
+  // A group that reaches the chart with nothing to draw is not inside the axis
+  // range and is not outside it: it has no value to place. `model.marks` has
+  // already had it removed, so iterating the marks and then saying "every
+  // value is drawn" asserted a property of a set the defect had emptied -- a
+  // pass on exactly the check a reader scans for "is anything hidden?".
+  const notEvaluated: NotEvaluated[] = [];
+  if (model.undrawn.length > 0) {
+    const u = model.undrawn;
+    const listed = listJoin(u.slice(0, 4).map((g) => `${g.label} (${plural(g.rows, 'row')})`)) + (u.length > 4 ? ` and ${u.length - 4} more` : '');
+    const one = u.length === 1;
+    const why =
+      u.every((g) => g.reason === 'unusable')
+        ? `no row of ${one ? 'its own' : 'theirs'} carries a readable value`
+        : u.every((g) => g.reason === 'excluded')
+          ? `every observation of ${one ? 'its own' : 'theirs'} was excluded as a flagged outlier`
+          : `${one ? 'it has' : 'they have'} no observation left to draw`;
+    notEvaluated.push({
+      id: 'hidden-values',
+      title: 'Whether every value is drawn',
+      reason: `${listed} ${one ? 'is' : 'are'} not drawn at all, because ${why}. Whether ${one ? 'a value of its own' : 'a value of theirs'} would fall inside the axis range cannot be assessed, so this check covers only the ${plural(marks.length, 'group')} that ${marks.length === 1 ? 'is' : 'are'} drawn.`,
+    });
+  } else if (findings.length === 0) {
     findings.push(pass('hidden-values', 'Every value falls inside the axis range and is drawn.'));
   }
-  return { findings, notEvaluated: [] };
+  return { findings, notEvaluated };
 }
 
 /** For dots and lines, how much a range that excludes zero magnifies differences. Informational. */
@@ -307,13 +349,21 @@ export function checkVerticalZoom(ctx: CheckContext): CheckOutput {
   const { spec, model } = ctx;
   if (spec.kind === 'bar' || spec.yScale === 'log') return EMPTY;
   const [dmin, dmax] = model.yDomain;
-  const values = model.marks.filter((m) => m.visibility === 'visible').map((m) => m.value);
+  const visible = model.marks.filter((m) => m.visibility === 'visible');
+  const values = visible.map((m) => m.value);
+  // The range below is over the marks inside the axis, which is the right set
+  // for an occupancy figure. The sentence used to call them "the plotted
+  // values", which is false when a mark lies off scale: `hidden-range` reports
+  // that mark separately, and the two findings then disagreed about what was
+  // plotted.
+  const offScale = model.marks.length - visible.length;
   if (values.length < 2) return EMPTY;
   const lo = minOf(values);
   const hi = maxOf(values);
   const sameSign = lo > 0 || hi < 0;
   const zeroInside = dmin <= 0 && dmax >= 0;
   if (zeroInside || !sameSign || lo === hi) return EMPTY;
+  const drawnPhrase = offScale > 0 ? 'The values inside the axis range' : 'The plotted values';
   const occupancy = (hi - lo) / (dmax - dmin);
   const magLo = Math.min(Math.abs(lo), Math.abs(hi));
   const magHi = Math.max(Math.abs(lo), Math.abs(hi));
@@ -338,8 +388,8 @@ export function checkVerticalZoom(ctx: CheckContext): CheckOutput {
         kind: 'note',
         title: `The axis excludes zero; the values fill ${formatPercent(occupancy)} of its height`,
         observed: interval
-          ? `The plotted values run from ${fv(ctx, lo)} to ${fv(ctx, hi)} and fill ${formatPercent(occupancy, 1)} of the axis. How large that difference is cannot be stated as a percentage of the values, because zero is a convention for ${ctx.y.label}.`
-          : `The plotted values run from ${fv(ctx, lo)} to ${fv(ctx, hi)}, so the largest magnitude is ${formatPercent(relative, relative < 0.1 ? 1 : 0)} above the smallest. On an axis that includes zero, the same values would fill ${formatPercent(withZero, withZero < 0.1 ? 1 : 0)} of the height.`,
+          ? `${drawnPhrase} run from ${fv(ctx, lo)} to ${fv(ctx, hi)} and fill ${formatPercent(occupancy, 1)} of the axis. How large that difference is cannot be stated as a percentage of the values, because zero is a convention for ${ctx.y.label}.`
+          : `${drawnPhrase} run from ${fv(ctx, lo)} to ${fv(ctx, hi)}, so the largest magnitude is ${formatPercent(relative, relative < 0.1 ? 1 : 0)} above the smallest. On an axis that includes zero, the same values would fill ${formatPercent(withZero, withZero < 0.1 ? 1 : 0)} of the height.`,
         why: 'For dots and lines, position carries the value, so a range that excludes zero is often the right choice and makes changes readable. It also makes any change look large. Whether a change of this size matters depends on the subject.',
         how,
         limits: interval

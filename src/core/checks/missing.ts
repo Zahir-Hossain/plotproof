@@ -14,7 +14,7 @@ export function checkMissing(ctx: CheckContext): CheckOutput {
   const findings: Finding[] = [];
   if (missingX + missingY + unparseableY === 0) {
     return {
-      findings: [pass('missing', `No missing values in ${ctx.xLabel} or ${y.label}.`, [`${total} rows checked`])],
+      findings: [pass('missing', `No missing values in ${ctx.xLabel} or ${y.label}.`, [`${plural(total, 'row')} checked`])],
       notEvaluated: [],
     };
   }
@@ -59,13 +59,68 @@ export function checkMissing(ctx: CheckContext): CheckOutput {
       }
     }
   }
+  // UNITS AND PRECISION. `differential` is a difference of two shares, so it is
+  // percentage POINTS, not a percentage; printing it with a % sign beside two
+  // real percentages invites exactly the confusion this product exists to
+  // catch, so it is spelled out.
+  //
+  // Precision is not cosmetic here. These numbers are compared with the two
+  // thresholds, and rounding them to whole percent printed "50%" beside a rule
+  // reading "raised when one group exceeds 50%" for a finding that had
+  // escalated on 50.4%. The tier was then unreproducible from the arithmetic
+  // the finding shows, which is the one thing `thresholds.ts` promises. Each
+  // share is printed with the fewest digits that keep it on the correct side of
+  // the threshold it is tested against.
+  const digitsAgainst = (value: number, threshold: number): number => {
+    for (let d = 0; d <= 4; d++) {
+      const pv = Number((value * 100).toFixed(d));
+      const pt = Number((threshold * 100).toFixed(d));
+      if (value === threshold || (value > threshold && pv > pt) || (value < threshold && pv < pt)) return d;
+    }
+    return 4;
+  };
+  const sharePrecise = (v: number, threshold: number) => formatPercent(v, digitsAgainst(v, threshold));
+  const points = (d: number, threshold = MISSING_DIFFERENTIAL) => {
+    const n = Number((d * 100).toFixed(digitsAgainst(d, threshold)));
+    return `${n} ${n === 1 ? 'percentage point' : 'percentage points'}`;
+  };
+  // What the group's mark actually rests on. Three cases, and they used to be
+  // one: a group with no mark fell through a `??` fallback to
+  // `total - unusable`, printing "so its summary rests on 0 rows" for a group
+  // that is not drawn at all -- a subtraction indistinguishable from a
+  // measurement. And where the outlier setting dropped further rows, "so"
+  // asserted an arithmetic relation between two numbers that does not hold
+  // (11 rows, 6 unusable, "so" 4 retained). The connective is now "and", which
+  // is true in every case, and the outlier rows are named.
+  const restsClause = (k: string, g: { total: number; missing: number; unparseable: number }) => {
+    const n = retainedOf.get(k);
+    if (n === undefined) return 'and it is not drawn at all';
+    const alsoExcluded = g.total - unusableOf(g) - n;
+    const tail =
+      alsoExcluded > 0
+        ? `, ${plural(alsoExcluded, 'further row')} having been left out by the outlier setting`
+        : '';
+    return `and its summary rests on ${plural(n, 'row')}${tail}`;
+  };
+  // One precision for the whole list, not per entry: mixing them printed
+  // "A 35 of 100 (35%) and B 5 of 100 (5.0%)" in one sentence. The list also
+  // has to agree with the escalation sentence, which prints the worst share to
+  // whatever precision keeps it on the right side of the threshold -- 50% here
+  // and 50.4% there is the same prose/arithmetic disagreement in miniature.
+  const breakdownDigits = Math.max(
+    ...groupsWithMissing.map(([, g]) => {
+      const share = unusableOf(g) / g.total;
+      return Math.max(share < 0.1 ? 1 : 0, digitsAgainst(share, MISSING_GROUP_SHARE));
+    }),
+    0,
+  );
   const breakdown = groupsWithMissing
     .slice(0, 6)
     .map(([k, g]) => {
       const u = unusableOf(g);
       const share = u / g.total;
       const split = g.unparseable > 0 && g.missing > 0 ? ` — ${g.missing} blank, ${g.unparseable} not a number` : g.unparseable > 0 ? ' — not a number' : '';
-      return `${labelOf.get(k) ?? k} ${u} of ${g.total} (${formatPercent(share, share < 0.1 ? 1 : 0)})${split}`;
+      return `${labelOf.get(k) ?? k} ${u} of ${g.total} (${formatPercent(share, breakdownDigits)})${split}`;
     });
 
   // How severe is it? A Note is the right tier for a few scattered blanks and
@@ -90,25 +145,19 @@ export function checkMissing(ctx: CheckContext): CheckOutput {
   // of the spread -- which is the common case -- stating each rule separately
   // repeats the same number three times. The clauses are therefore composed
   // rather than listed.
-  //
-  // Note the units: `differential` is a difference of two shares, so it is
-  // percentage POINTS, not a percentage. Printing it with a % sign beside two
-  // real percentages invites exactly the confusion this product exists to
-  // catch, so it is spelled out.
-  const points = (d: number) => `${Math.round(d * 100)} percentage points`;
   let reason = '';
   if (heavy && uneven && worst && best) {
     reason =
-      `${nameOf(worst.key)} has no usable ${y.label} in ${formatPercent(worst.share, 0)} of its ${worst.total} rows, so its summary rests on ` +
-      `${plural(retainedOf.get(worst.key) ?? worst.total - unusableOf(worst), 'row')}, while ${nameOf(best.key)} is missing ` +
-      `${unusableOf(best) === 0 ? 'none' : formatPercent(best.share, 0)} of its ${best.total}`;
+      `${nameOf(worst.key)} has no usable ${y.label} in ${sharePrecise(worst.share, MISSING_GROUP_SHARE)} of its ${worst.total} rows, ` +
+      `${restsClause(worst.key, worst)}, while ${nameOf(best.key)} is missing ` +
+      `${unusableOf(best) === 0 ? 'none' : sharePrecise(best.share, MISSING_GROUP_SHARE)} of its ${best.total}`;
   } else if (heavy && worst) {
-    reason = `${nameOf(worst.key)} has no usable ${y.label} in ${formatPercent(worst.share, 0)} of its ${worst.total} rows, so its summary rests on ${plural(retainedOf.get(worst.key) ?? worst.total - unusableOf(worst), 'row')}`;
+    reason = `${nameOf(worst.key)} has no usable ${y.label} in ${sharePrecise(worst.share, MISSING_GROUP_SHARE)} of its ${worst.total} rows, ${restsClause(worst.key, worst)}`;
   } else if (uneven && worst && best) {
     reason =
       `completeness differs across the groups by ${points(differential!)}: ` +
-      `${nameOf(worst.key)} has no usable ${y.label} in ${formatPercent(worst.share, 0)} of its rows and ${nameOf(best.key)} ` +
-      `${unusableOf(best) === 0 ? 'none' : formatPercent(best.share, 0)}`;
+      `${nameOf(worst.key)} has no usable ${y.label} in ${sharePrecise(worst.share, MISSING_GROUP_SHARE)} of its rows and ${nameOf(best.key)} ` +
+      `${unusableOf(best) === 0 ? 'none' : sharePrecise(best.share, MISSING_GROUP_SHARE)}`;
   }
 
   // The escalation rule and its inputs are disclosed whether or not the tests
@@ -117,8 +166,8 @@ export function checkMissing(ctx: CheckContext): CheckOutput {
   const escalationHow =
     sizable.length >= 2
       ? [
-          `Largest share of unusable rows in one group: ${formatPercent(worst!.share, 0)}; smallest: ${formatPercent(best!.share, 0)}; difference ${points(differential!)}`,
-          `Raised above a note when one group exceeds ${formatPercent(MISSING_GROUP_SHARE, 0)} unusable, or the groups differ by more than ${points(MISSING_DIFFERENTIAL)}; groups under ${MISSING_MIN_GROUP_ROWS} rows are not counted in those two tests`,
+          `Largest share of unusable rows in one group: ${sharePrecise(worst!.share, MISSING_GROUP_SHARE)}; smallest: ${sharePrecise(best!.share, MISSING_GROUP_SHARE)}; difference ${points(differential!)}`,
+          `Raised above a note when one group exceeds ${formatPercent(MISSING_GROUP_SHARE, 0)} unusable, or the groups differ by more than ${points(MISSING_DIFFERENTIAL, Number.NaN)}; groups under ${MISSING_MIN_GROUP_ROWS} rows are not counted in those two tests`,
         ]
       : [
           `Fewer than two groups have ${MISSING_MIN_GROUP_ROWS} rows or more, so the share and difference tests were not run; the per-group counts above are the measurement`,
@@ -227,7 +276,7 @@ export function checkGaps(ctx: CheckContext): CheckOutput {
       notEvaluated.push({
         id: 'gaps',
         title: 'Missing periods in the series',
-        reason: `The spacing of ${ctx.xLabel} is irregular, so PlotProof cannot tell which positions are expected.`,
+        reason: `PlotProof could not infer a regular step from ${ctx.xLabel}: its median spacing does not divide the gaps between the values. That is a limit of the step detector rather than a finding about the data, and without an expected step there is no way to say which positions are missing.`,
       });
     }
     return { findings: [], notEvaluated };

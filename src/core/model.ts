@@ -17,6 +17,7 @@ import type {
   Regularity,
   RowAccounting,
   SpreadEstimate,
+  UndrawnGroup,
 } from './types';
 
 export class SpecError extends Error {}
@@ -92,6 +93,12 @@ function medianOf(xs: number[]): number {
   return median(xs);
 }
 
+/** Is this timestamp the last day of its own month? */
+function isMonthEnd(ms: number): boolean {
+  const d = new Date(ms);
+  return d.getUTCDate() === new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+}
+
 /**
  * Infer whether x positions follow a regular step, so that missing positions
  * can be counted. The step is the median spacing. The series counts as regular
@@ -106,7 +113,14 @@ export function detectRegularity(positions: number[], col: ColumnProfile): Regul
     const sameDay = days.every((d) => d === days[0]);
     const dayDiffs = positions.slice(1).map((p, i) => Math.round((p - positions[i]!) / 86_400_000));
     const medianDays = medianOf(dayDiffs);
-    if (col.dateGranularity === 'month' || (sameDay && medianDays >= 28 && medianDays <= 31)) {
+    // Month ends are a regular monthly series even though the day of the month
+    // changes: 31 Jan, 29 Feb, 31 Mar is one calendar month apart each time.
+    // Requiring an identical day number rejected them, and the day branch below
+    // then found no whole-number step and reported the series as irregular --
+    // a claim about the data where only a claim about the detector was earned.
+    // Month-end series are standard in finance and hydrology.
+    const allMonthEnd = positions.every(isMonthEnd);
+    if (col.dateGranularity === 'month' || ((sameDay || allMonthEnd) && medianDays >= 28 && medianDays <= 31)) {
       const idx = positions.map(monthIndex);
       const diffs = idx.slice(1).map((m, i) => m - idx[i]!);
       const step = medianOf(diffs);
@@ -148,7 +162,17 @@ function positionAt(a: number, k: number, reg: Regularity): number {
   if (reg.unit === 'month' || reg.unit === 'year') {
     const d = new Date(a);
     const months = reg.unit === 'year' ? 12 * k : reg.step * k;
-    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + months, d.getUTCDate());
+    // Day-of-month has to be clamped to the target month's length. Adding one
+    // month to 31 March with `Date.UTC(..., 2 + 1, 31)` gives 1 May, so a
+    // month-end series reported its missing April as "1 May" and then named May
+    // twice. The series's own day number is kept where the month is long
+    // enough, and a month-end series stays on month ends.
+    const y = d.getUTCFullYear();
+    const m = d.getUTCMonth() + months;
+    const lastDay = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+    const sourceLast = new Date(Date.UTC(y, d.getUTCMonth() + 1, 0)).getUTCDate();
+    const day = d.getUTCDate() === sourceLast ? lastDay : Math.min(d.getUTCDate(), lastDay);
+    return Date.UTC(y, m, day);
   }
   if (reg.unit === 'day') return a + k * reg.step * 86_400_000;
   return a + k * reg.step;
@@ -320,6 +344,10 @@ export function buildModel(dataset: Dataset, spec: ChartSpec, factor = 1): Chart
   };
   const groups = new Map<string, Group>();
   const missingYPositions = new Set<number>();
+  // Rows with a usable x and an unusable y, tallied by group. A group whose
+  // every row is unusable never enters `groups` at all, so without this it
+  // vanishes from the model with no record that the file mentioned it.
+  const unusableByGroup = new Map<string, { label: string; rows: number; firstRow: number }>();
   for (let r = 0; r < dataset.rowCount; r++) {
     const x = xCol.values[r];
     const y = yCol.values[r];
@@ -331,6 +359,10 @@ export function buildModel(dataset: Dataset, spec: ChartSpec, factor = 1): Chart
       if (unparseableY.has(r)) rows.unparseableY++;
       else rows.missingY++;
       if (typeof x === 'number') missingYPositions.add(x);
+      const uKey = String(x);
+      const u = unusableByGroup.get(uKey) ?? { label: labelFor(x, xCol), rows: 0, firstRow: r };
+      u.rows++;
+      unusableByGroup.set(uKey, u);
       continue;
     }
     const key = String(x);
@@ -372,8 +404,25 @@ export function buildModel(dataset: Dataset, spec: ChartSpec, factor = 1): Chart
       spreadEstimate,
     };
   });
-  // Groups emptied entirely by exclusion have no value to draw.
+  // Groups emptied entirely by exclusion have no value to draw. They are kept
+  // on the model as `undrawn` rather than simply dropped: a check that claims
+  // something about "every value" has to be able to see what is not there.
+  const emptied = marks.filter((m) => m.stats.n === 0);
   marks = marks.filter((m) => m.stats.n > 0);
+  const undrawn: UndrawnGroup[] = [
+    ...[...unusableByGroup.entries()]
+      .filter(([key]) => !groups.has(key))
+      .map(([key, u]) => ({ key, label: u.label, rows: u.rows, reason: 'unusable' as const, firstRow: u.firstRow })),
+    ...emptied.map((m) => ({
+      key: m.key,
+      label: m.label,
+      rows: m.excluded.length,
+      reason: 'excluded' as const,
+      firstRow: m.excluded[0]?.row ?? 0,
+    })),
+  ]
+    .sort((a, b) => a.firstRow - b.firstRow)
+    .map(({ key, label, rows, reason }) => ({ key, label, rows, reason }));
 
   // Order.
   const firstRow = new Map([...groups.values()].map((g) => [String(g.x), g.firstRow]));
@@ -462,6 +511,7 @@ export function buildModel(dataset: Dataset, spec: ChartSpec, factor = 1): Chart
     regularity,
     rows,
     removed,
+    undrawn,
     flaggedCount,
     specIssues: issues,
   };

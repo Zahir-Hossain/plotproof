@@ -174,6 +174,16 @@ export interface RowAccounting {
   excludedOutliers: number;
 }
 
+/** A group in the file that reaches the chart with nothing to draw. */
+export interface UndrawnGroup {
+  key: string;
+  label: string;
+  /** Rows in the file carrying this group's x value. */
+  rows: number;
+  /** `unusable`: no row had a readable value. `excluded`: every observation was a flagged outlier. */
+  reason: 'unusable' | 'excluded';
+}
+
 export interface ChartModel {
   spec: ChartSpec;
   xType: ColumnType;
@@ -193,6 +203,14 @@ export interface ChartModel {
   rows: RowAccounting;
   /** Line points removed because they were flagged and the spec excludes outliers. */
   removed: Mark[];
+  /**
+   * Groups that appear in the file but produce no mark, so nothing is drawn for
+   * them. Either every row had an unusable value, or every observation was
+   * excluded as a flagged outlier. They used to be filtered away without
+   * record, which let a check assert a property of "every value" over a set
+   * the defect had emptied.
+   */
+  undrawn: UndrawnGroup[];
   /** Number of marks flagged as unusual, whether or not they were excluded. */
   flaggedCount: number;
   /** Notes about spec values that could not be honoured (for example a log floor of zero). */
