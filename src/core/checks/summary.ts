@@ -450,18 +450,25 @@ export function checkUncertainty(ctx: CheckContext): CheckOutput {
       : `The 95% confidence intervals of the ${estimable.length} means that can be estimated (of ${marks.length} drawn) are`;
   const limits =
     'Assumes independent observations and roughly normal sampling distributions of the means. Pairs are not adjusted for multiple comparisons. Repeated measurements on the same subjects, clustered samples or survey weights need a different method.';
-  const causes = [
-    tooFewPairs > 0 ? `${plural(tooFewPairs, 'pair')} ${tooFewPairs === 1 ? 'has' : 'have'} a group with fewer than two observations` : '',
-    noSpreadPairs > 0 ? `${plural(noSpreadPairs, 'pair')} ${noSpreadPairs === 1 ? 'has' : 'have'} a group with no variation to estimate from` : '',
-  ].filter(Boolean);
+  // One count per sentence. Naming the pair count and then repeating it inside
+  // the reason printed "1 neighbouring pair could not be compared: 1 pair has a
+  // group with no variation to estimate from" -- the same number twice for the
+  // same set. The count is stated once and the reason is carried by a pronoun
+  // unless the two reasons have to be split.
+  const TOO_FEW = 'a group with fewer than two observations';
+  const NO_SPREAD = 'a group with no variation to estimate from';
+  const soleCause = tooFewPairs > 0 && noSpreadPairs === 0 ? TOO_FEW : noSpreadPairs > 0 && tooFewPairs === 0 ? NO_SPREAD : null;
+  const causeClause = soleCause
+    ? `${notComputable === 1 ? 'it has' : 'each has'} ${soleCause}`
+    : `${plural(tooFewPairs, 'pair')} ${tooFewPairs === 1 ? 'has' : 'have'} ${TOO_FEW} and ${plural(noSpreadPairs, 'pair')} ${noSpreadPairs === 1 ? 'has' : 'have'} ${NO_SPREAD}`;
   const notComputableText =
-    notComputable > 0 ? ` ${plural(notComputable, 'neighbouring pair')} could not be compared: ${listJoin(causes)}.` : '';
+    notComputable > 0 ? ` ${plural(notComputable, 'neighbouring pair')} could not be compared: ${causeClause}.` : '';
   // The claim is made only over pairs that were actually evaluated, and says so.
   const separationText =
     computable.length === 0
-      ? ` No pair of neighbouring groups could be compared: ${listJoin(causes)}.`
+      ? ` No pair of neighbouring groups could be compared: ${causeClause}.`
       : notComputable > 0
-        ? ` The ${plural(computable.length, 'pair')} that could be compared ${computable.length === 1 ? 'is' : 'are'} separated by more than ${computable.length === 1 ? 'its' : 'their'} uncertainty.${notComputableText}`
+        ? ` The ${computable.length === 1 ? 'one pair' : `${computable.length} pairs`} that could be compared ${computable.length === 1 ? 'is' : 'are'} separated by more than ${computable.length === 1 ? 'its' : 'their'} uncertainty.${notComputableText}`
         : ' Every pair of neighbouring groups is separated by more than its uncertainty.';
   const values = {
     minN: minOf(ns),
@@ -723,7 +730,9 @@ export function checkZeroVariance(ctx: CheckContext): CheckOutput {
     how.push(`${m.label}: ${plural(m.stats.n, 'row')}, every value ${fp(m.stats.mean)}, sd = 0 (below ${ZERO_VARIANCE_MIN_N} rows, so it does not raise the tier: replication and duplication cannot be told apart at two identical values)`);
   }
   if (belowN.length > 6) how.push(`and ${belowN.length - 6} more groups below ${ZERO_VARIANCE_MIN_N} rows`);
-  how.push(`The tier is set by the ${plural(flat.length, 'group')} of ${ZERO_VARIANCE_MIN_N} rows or more; smaller groups are reported, not escalated`);
+  how.push(
+    `The tier is set by the ${flat.length === 1 ? 'group' : `${flat.length} groups`} of ${ZERO_VARIANCE_MIN_N} rows or more; smaller groups are reported, not escalated`,
+  );
 
   return {
     findings: [

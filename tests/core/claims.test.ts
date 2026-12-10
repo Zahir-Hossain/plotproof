@@ -46,7 +46,33 @@ describe('zero variance: the threshold sets the tier, not whether the group is m
   it('no longer tells the reader that two identical values are not remarked on', () => {
     const f = byId(run(csv, s), 'zero-variance')!;
     expect(f.how.join(' ')).not.toContain('two identical values are not remarked on');
-    expect(f.how.join(' ')).toContain('smaller groups are reported, not escalated');
+    expect(f.how.join(' ')).toContain('The tier is set by the group of 3 rows or more; smaller groups are reported, not escalated');
+    expect(f.how.join(' ')).not.toContain('the 1 group of 3 rows');
+  });
+
+  it('states the pair count once, not twice in one sentence', () => {
+    // Khulna has 3 identical rows, so the pair touching it has no spread.
+    const csv = 'g,v\nRajshahi,3.1\nRajshahi,3.4\nRajshahi,2.9\nKhulna,2.2\nKhulna,2.2\nKhulna,2.2\nBarisal,2.8\nBarisal,2.8\n';
+    const f = byId(run(csv, { x: 'g', y: 'v', kind: 'bar', aggregate: 'mean', interval: 'none' }), 'uncertainty')!;
+    expect(f.observed).toContain('1 neighbouring pair could not be compared: it has a group with no variation to estimate from.');
+    expect(f.observed).not.toContain('compared: 1 pair has');
+  });
+
+  it('writes "the one pair", not "the 1 pair", for a single comparison', () => {
+    // The shape that showed this on screen: one comparable pair, resolved, and
+    // one pair between two groups that both have zero variance.
+    const csv = 'g,v\nRajshahi,3.1\nRajshahi,3.4\nRajshahi,2.9\nRajshahi,3.2\nKhulna,2.2\nKhulna,2.2\nKhulna,2.2\nBarisal,2.8\nBarisal,2.8\n';
+    const f = byId(run(csv, { x: 'g', y: 'v', kind: 'bar', aggregate: 'mean', interval: 'none' }), 'uncertainty')!;
+    expect(f.observed).toContain('The one pair that could be compared is separated by more than its uncertainty.');
+    expect(f.observed).not.toContain('The 1 pair that could be compared');
+  });
+
+  it('names both reasons separately when both apply', () => {
+    const csv = 'g,v\nA,100\nB,50\nB,50\nB,50\nC,40\nC,40\nC,40\n';
+    const f = byId(run(csv, { x: 'g', y: 'v', kind: 'bar', aggregate: 'mean', interval: 'none' }), 'uncertainty')!;
+    expect(f.values.pairsWithTooFewObservations).toBe(1);
+    expect(f.values.pairsWithNoSpread).toBe(1);
+    expect(f.observed).toContain('1 pair has a group with fewer than two observations and 1 pair has a group with no variation to estimate from');
   });
 
   it('keeps the Consider tier, which the larger group earns', () => {
@@ -107,7 +133,7 @@ describe('uncertainty: pairs are formed over every drawn mark', () => {
     const f = byId(run(csv, s), 'uncertainty')!;
     expect(f.observed).not.toContain('Every pair of neighbouring groups is separated');
     expect(f.observed).toContain('No pair of neighbouring groups could be compared');
-    expect(f.observed).toContain('2 pairs have a group with fewer than two observations');
+    expect(f.observed).toContain('No pair of neighbouring groups could be compared: each has a group with fewer than two observations.');
   });
 
   it('scopes the interval sentence to the means it could estimate', () => {
