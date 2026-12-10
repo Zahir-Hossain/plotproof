@@ -1,5 +1,129 @@
 # Changelog
 
+## 0.1.0-dev, eighth session (11 December 2026)
+
+A third adversarial validation pass, by an agent that had seen neither earlier
+review, asking one question of every finding: **does the sentence it prints
+assert exactly what was computed?** Seventeen defects, all reproduced before
+anything was changed, all closed. **Not one of them was an arithmetic error.**
+Full record in `plotproof/claims-pass.md`.
+
+Two would let a chart that is broken in PlotProof's own terms come back clean:
+
+- **`zero-variance` dropped every 2-row flat group whenever a larger flat group
+  existed**, and then printed a `how` line saying two identical values are not
+  remarked on. A group of two identical values with intervals on draws an error
+  bar of literally zero width -- the one case the check exists for -- and it
+  appeared in no finding and no Not-evaluated entry. The seventh session's fix
+  for this was placed inside an `if (flat.length === 0)` gate and so only ever
+  ran for datasets with no larger flat group. Both sets are now reported in one
+  finding; the tier follows the larger groups and the per-group lines say which
+  is which.
+- **`hidden-values` passed "Every value falls inside the axis range and is
+  drawn" for a chart with a whole group missing.** The check iterates
+  `model.marks`, from which a group whose every row is unusable had already been
+  filtered out, so the universal claim ranged over a set the defect had emptied.
+  `ChartModel` now carries `undrawn`: groups the file names that reach the chart
+  with nothing to draw. The check reports Not-evaluated naming them.
+
+Four more were a check going silent, or asserting the positive, where "could not
+be evaluated" is the honest answer:
+
+- **`uncertainty` formed its neighbouring pairs from the estimable marks only**,
+  so a pair touching a group of n < 2 was deleted before it was counted and
+  "every pair of neighbouring groups is separated by more than its uncertainty"
+  printed when no pair had been compared at all. Pairs are now formed over every
+  drawn mark, and the two reasons a pair cannot be compared are counted and
+  named separately. The interval sentence is scoped to the means it could
+  estimate.
+- **`uncertainty` returned nothing whatever below two estimable groups** -- no
+  finding, no Not-evaluated entry -- so a chart could draw a 95% error bar and
+  the audit not mention uncertainty at all.
+- **`mean-median` did the same**, and **`line-outliers` did it for every
+  categorical x axis**, leaving a spike of 800 among values of 1 to 7
+  unmentioned anywhere in the output.
+- **`log-bars` offered a ratio of 1 as its demonstration that the ratio moves.**
+  `log(hi/f)/log(lo/f)` is identically 1 for every floor when all bars are
+  equal.
+
+Four were a tier or a quantity the printed arithmetic does not support:
+
+- **`missing` escalated on unrounded shares and printed rounded ones.** A
+  finding that fired on 50.4% printed "50%" beside a rule reading "raised when
+  one group exceeds 50%", with the real number only in the JSON. Shares now
+  carry the fewest digits that keep them on the correct side of the threshold
+  they are tested against, and the per-group list uses one precision chosen the
+  same way. **A tier the reader cannot reproduce from the numbers shown is as
+  good as undisclosed.**
+- **"so its summary rests on 0 rows" for a group that is not drawn at all**, via
+  a subtraction fallback indistinguishable from a measurement.
+- **"so" joined two different accountings** where the outlier setting had
+  dropped further rows: 11 rows, 6 unusable, "so" 4 retained. Now "and", with
+  the excluded rows named.
+- **`outliers` treated a summary moving to exactly zero as a change of sign**,
+  because `Math.sign(0)` is 0, suppressing a relative change that is perfectly
+  well defined at -100%.
+- **`group-sizes` asserted a difference between a group and itself.** With one
+  row per category -- the commonest shape there is -- it printed "A totals 1
+  rows and A totals 1" under the title "Each total is the sum of a different
+  number of rows". Equal sizes now give a pass for sums, and for counts a note
+  saying every bar is drawn the same height.
+
+Dates:
+
+- **A month-end series was reported as irregularly spaced.** 31 Jan, 29 Feb,
+  31 Mar is one calendar month apart each time; the detector required an
+  identical day-of-month. Month ends are now recognised, and where no step can
+  be inferred the reason says that is a limit of the detector rather than a
+  finding about the data.
+- **And once detected, the missing April was labelled "1 May".** Adding a month
+  to 31 March with `Date.UTC(y, m + 1, 31)` rolls into May. The day is now
+  clamped to the target month's length.
+
+Grammar faults that change or muddy meaning: `1 rows checked`, `difference 1
+percentage points`, `Largest group 1 rows`, `D (4) and 2 more` from appending to
+a list that already had its final "and", two precisions in one sentence, and
+"The plotted values run from 100 to 102" while a plotted value of 500 lies off
+scale.
+
+**Three of the seventeen were found only by loading the built page with a real
+dataset and reading it** -- including a sentence stating the same count twice,
+introduced by this session's own fix for the pair-counting defect.
+
+Verified: typecheck, lint and build clean; **181/181 unit tests** (142 unchanged
+plus 39 added); 11/11 Playwright on Chromium locally; **CI run `48632733812`
+green with the job log read -- 181/181 unit and 33/33 browser across Chromium,
+Firefox and WebKit.** Twenty-four negative controls, one process each, every one
+caught and every restore verified by checksum; 32 of the 39 new tests fail under
+at least one control and the other seven prove only that the fixes do not
+over-fire.
+
+Still open: the lie factor's clipped-bar arithmetic, which needs a decision
+about which number is the headline rather than a patch.
+
+## 0.1.0-dev, seventh session (10 December 2026)
+
+A second adversarial validation pass. It re-derived **all 365 statistical
+fixtures** independently from SciPy and NumPy and found **zero mismatches** --
+and then found nine defects, every one of them about what a finding claims.
+Seven were closed in this session; see `plotproof/validation-status.md` for the
+nine in detail and `thresholds.ts` for the rule they produced.
+
+Fixed: unparseable entries such as `<5` were counted in a group's total but
+never its missing tally, so a group could lose nine rows in ten and register as
+complete; "its summary rests on N rows" was computed by subtraction and
+contradicted the model; separation was claimed over pairs that were never
+evaluated; the n range was stated over estimable marks only; a relative change
+printed `+Infinity%` in prose while the same finding's JSON said `null`; zero
+variance below the row threshold was disclosed nowhere; and a differential of
+`0` was reported where the differential had not been measured.
+
+`thresholds.ts` gained the rule it now states in its own header: **a threshold
+may set the tier; it may not decide whether the reader is told.**
+
+Left open deliberately: the lie factor's clipped-bar arithmetic, and one
+cosmetic `limits` sentence.
+
 ## 0.1.0-dev, sixth session (9 December 2026)
 
 The three findings left open in `plotproof/validation.md` after the fifth
