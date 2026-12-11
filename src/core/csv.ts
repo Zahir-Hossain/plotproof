@@ -260,22 +260,27 @@ export function parseCsv(text: string, name: string): ParseResult {
   const dataRows = rows.slice(1);
   if (dataRows.length > LIMITS.maxRows) return fail('too-many-rows', `The file has ${dataRows.length.toLocaleString('en-US')} rows; the limit is ${LIMITS.maxRows.toLocaleString('en-US')}.`);
 
-  // Header names: fill blanks, make duplicates unique.
-  const seen = new Map<string, number>();
+  // Header names: fill blanks, make duplicates unique. The replacement name
+  // has to be checked for a clash of its own — a file with headers
+  // `v (2), v, v` would otherwise end up with two columns called `v (2)`, and
+  // every later lookup by name would silently resolve to the first of them.
+  const used = new Set<string>();
   const names = header.map((h, i) => {
     let base = h;
     if (base === '') {
       base = `Column ${i + 1}`;
       issues.push({ level: 'warning', code: 'blank-header', message: `Column ${i + 1} has no name; it is called "${base}".` });
     }
-    const count = seen.get(base) ?? 0;
-    seen.set(base, count + 1);
-    if (count > 0) {
-      const renamed = `${base} (${count + 1})`;
-      issues.push({ level: 'warning', code: 'duplicate-header', message: `Two columns are named "${base}"; the second is called "${renamed}".` });
-      return renamed;
+    if (!used.has(base)) {
+      used.add(base);
+      return base;
     }
-    return base;
+    let n = 2;
+    while (used.has(`${base} (${n})`)) n++;
+    const renamed = `${base} (${n})`;
+    used.add(renamed);
+    issues.push({ level: 'warning', code: 'duplicate-header', message: `Column ${i + 1} repeats the name "${base}"; it is called "${renamed}".` });
+    return renamed;
   });
 
   // Ragged rows: pad short rows with missing cells, ignore extra cells.

@@ -102,9 +102,14 @@ export function Workspace({
       alternative: r.alternative,
       alternativeLabel: r.alternativeLabel,
       y: r.y,
+      altY: r.altY,
       xLabel: r.xLabel,
       notices: [
-        { level: 'info', code: 'report', message: `Applied the decisions from "${file.name}".` },
+        {
+          level: 'info',
+          code: 'report',
+          message: `Applied the decisions from "${file.name}"${r.reportVersion ? `, written by PlotProof ${r.reportVersion}` : ''}.`,
+        },
         ...r.warnings.map((w) => ({ level: w.includes('different file') ? ('warning' as const) : ('info' as const), code: 'report', message: w })),
       ],
     });
@@ -153,7 +158,15 @@ export function Workspace({
       y: data.meta[spec.y] ?? { label: spec.y, unit: '', measurement: 'unknown' },
       xLabel,
       specified: { spec, analysis: main.analysis },
-      alternative: { spec: alt, analysis: second.analysis, label: altLabel },
+      alternative: {
+        spec: alt,
+        analysis: second.analysis,
+        label: altLabel,
+        // The alternative may plot another column, in which case its values are
+        // in that column's unit and the report has to say so.
+        y: data.meta[alt.y] ?? { label: alt.y, unit: '', measurement: 'unknown' },
+        xLabel: data.meta[alt.x]?.label ?? alt.x,
+      },
     });
   };
   const base = slug(data.fileName);

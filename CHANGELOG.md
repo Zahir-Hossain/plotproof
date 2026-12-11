@@ -1,5 +1,93 @@
 # Changelog
 
+## 0.1.0-dev, ninth session (12 December 2026)
+
+A fourth validation pass, aimed at the one part of the product no earlier pass
+had looked at: **the audit report export and the restore round trip.** A report
+is the artefact PlotProof asks to be trusted -- it is shared, read by people and
+by other tools, and read back by PlotProof itself -- so the question each
+finding had to answer was whether the JSON, the prose and the chart a restore
+rebuilds all say the same thing. **Nine defects, all reproduced here before
+anything was changed, all closed.** None was an arithmetic error; that is now
+**thirty-five defects across four passes with no arithmetic error among the last
+twenty-six.**
+
+The two that would mislead a reader of a shared report:
+
+- **The report stated axis limits the chart never used.** `buildModel` discards
+  a limit it cannot honour -- a log floor at or below zero, a maximum not above
+  the minimum -- and records why in `ChartModel.specIssues`, which the on-screen
+  ledger shows. The report's section carried the rejected limit in `spec` and
+  the drawn range in `axis`, two lines apart in the Markdown, and never
+  reconciled them, so a reader concluded the chart under review had been
+  truncated at a limit it had in fact ignored. A randomised sweep of 600 reports
+  found **151** that stated at least one discarded limit. `ChartSection` now
+  carries `specIssues`, and the Markdown prints "Not applied to the chart ...",
+  per chart, under its own name.
+- **The report described two charts with one variable and one unit block.** The
+  alternative chart can be drawn from a different column: its `axis` and `marks`
+  were then in that column's unit while `units` described only the specified
+  chart, so a tool applying that factor to the alternative's numbers would
+  convert millimetres as though they were grams. Each `ChartSection` now carries
+  its own `variable` and `units`, the Markdown says what the alternative plots
+  and that the two charts' numbers are not comparable as printed, and the
+  restore brings the alternative column's own label, unit and measurement scale
+  back with it. The top-level `variable` and `units` are unchanged and documented
+  as the specified chart's.
+
+Four were a restore changing something that moves a finding, and saying nothing:
+
+- **A warning denied the conversion the same call applied.** Adopting a report's
+  unit label warned "no value was converted" and the call then adopted the
+  report's *display* unit, multiplying every value and both axis limits. On the
+  same file, with no different-file warning to soften it, a chart drew 59,210.6
+  and labelled it oz for file values near 3,700. The relabelling sentence is now
+  about relabelling only, and a display unit is reported as the conversion it
+  is, with its factor.
+- **A measurement scale the report did not state was taken as unknown in
+  silence**, which moves the `measurement-scale` check into Not-evaluated and
+  loses a finding the report carried. Both an absent and an unrecognised value
+  are now reported, naming what it costs.
+- **`unitSource` did not round-trip**, so re-exporting a restored report changed
+  its own provenance claim from "from the dataset's documentation" to "stated in
+  PlotProof". The report's provenance is now inherited when the file is
+  byte-identical, and flagged when it cannot be confirmed. The same rule applies
+  to the alternative chart's unit.
+- **An error message named a unit the report never mentioned.** When PlotProof
+  keeps a dataset's documented unit over the report's, an unreachable display
+  unit was blamed on the kept unit alone. The message now names the report's
+  unit, the dataset's, and which of them the conversion failed from.
+
+And three narrower ones:
+
+- **A renamed duplicate header could collide with an existing name.** Headers
+  `v (2), v, v` produced two columns called `v (2)`, and every later lookup by
+  name silently resolved to the first. The replacement name is now checked for a
+  clash of its own, and the warning no longer calls the third column "the
+  second".
+- **`readSpec` validated the value column by name membership** while the chart
+  resolves it by first match, so a restore could report success for a column the
+  chart then rejects. It now checks the column the chart will use, which is what
+  makes its purpose-built message reachable.
+- **`reportToMarkdown` threw on a truncated report** (a non-null assertion on
+  the alternative's decisions) and printed `- Measurement scale of X: undefined`
+  for an unrecognised scale. Both are library surface, so both are handled.
+
+`RestoredState.warnings` now keeps the promise its own comment makes --- empty
+when the restore is exact. The writer's version was pushed into it
+unconditionally, so no restore was ever exact and no caller could use the list
+as a test; it is a field of its own, reported in the notice bar.
+
+**Verified.** Typecheck, lint and build clean. **201/201 unit tests** (181
+unchanged, 20 added) and **12/12 Playwright on Chromium**, run locally to
+completion. The rendered page read at 1440 px and 390 px on a build confirmed to
+be the one just made, exporting and restoring real reports through the real
+interface: no console errors, no horizontal overflow. **Thirteen negative
+controls, one process each, every restore verified by SHA-256 against a pristine
+copy kept outside the repository, all thirteen caught.** Two were dead on their
+first version and both deaths were findings about the tests rather than the
+fixes.
+
 ## 0.1.0-dev, eighth session (11 December 2026)
 
 A third adversarial validation pass, by an agent that had seen neither earlier

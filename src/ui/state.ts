@@ -58,6 +58,8 @@ export type Action =
       alternative: ChartSpec;
       alternativeLabel: string;
       y: VariableMeta;
+      /** The alternative's own value variable, when it plots another column and the report records one. */
+      altY: VariableMeta | null;
       xLabel: string;
       notices: DataIssue[];
     }
@@ -184,6 +186,9 @@ export function reducer(state: AppState, action: Action): AppState {
       if (!state.data) return state;
       const meta = { ...state.data.meta };
       meta[action.spec.y] = action.y;
+      // The alternative can be drawn from another column; its own label, unit
+      // and measurement scale belong to that column, not to the specified one.
+      if (action.altY && action.alternative.y !== action.spec.y) meta[action.alternative.y] = action.altY;
       const x = meta[action.spec.x] ?? { label: action.spec.x, unit: '', measurement: 'unknown' as const };
       meta[action.spec.x] = { ...x, label: action.xLabel };
       return {

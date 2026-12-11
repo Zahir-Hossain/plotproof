@@ -127,6 +127,74 @@ test('reproducibility: a saved report restores every decision', async ({ page })
   await expect(page.locator('.notices')).toContainText('not a PlotProof audit report');
 });
 
+/**
+ * The report has to describe the chart that was actually drawn, including when
+ * the two charts are of different columns. Only the page exercises the wiring:
+ * the specified and alternative variables going into the report, and the
+ * alternative's own variable coming back out of a restore.
+ */
+test('reproducibility: the report describes both charts, and both come back', async ({ page }) => {
+  await page.goto('/?example=penguins');
+  await expect(page.locator('aside.findings')).toBeVisible();
+  const grab = async (id: string) => {
+    await page.getByRole('button', { name: 'Export' }).click();
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator(`[data-export="${id}"]`).click()]);
+    return readFileSync((await download.path())!, 'utf8');
+  };
+
+  // An axis limit the chart cannot honour: the report must not present it as used.
+  const from = page.getByRole('textbox', { name: 'Axis from' });
+  await from.fill('9000');
+  await from.press('Enter');
+  await expect(page.locator('.ledger')).toContainText('The axis maximum must be greater than the minimum');
+  const truncated = JSON.parse(await grab('report-json'));
+  expect(truncated.specified.spec.yMin).toBe(9000);
+  expect(truncated.specified.axis.domain[1]).toBe(6000);
+  expect(truncated.specified.specIssues).toEqual(['The axis maximum must be greater than the minimum; the automatic range is used instead.']);
+  expect(await grab('report-md')).toContain(
+    'Not applied to the chart as specified: The axis maximum must be greater than the minimum; the automatic range is used instead.',
+  );
+
+  // Put the alternative on another column, in another unit.
+  await from.fill('');
+  await from.press('Enter');
+  const editing = page.locator('.decisions-target fieldset.segmented');
+  await editing.getByRole('radio', { name: 'Alternative' }).check({ force: true });
+  await page.getByLabel('Y', { exact: true }).selectOption('flipper_length_mm');
+  await editing.getByRole('radio', { name: 'As specified' }).check({ force: true });
+
+  const report = JSON.parse(await grab('report-json'));
+  expect(report.units.file).toBe('g');
+  expect(report.alternative.units.file).toBe('mm');
+  expect(report.alternative.variable.label).toBe('Flipper length');
+  expect(await grab('report-md')).toContain('It plots Flipper length (mm) by Species, not Body mass (g) by Species.');
+
+  // Restoring it brings the alternative's own label and unit back with it. The
+  // label in the report is deliberately not the one this file would supply, so
+  // that the assertion can only pass if the restore applied the report's.
+  report.alternative.variable.label = 'Flipper span';
+  await page.getByLabel('Y', { exact: true }).selectOption('bill_depth_mm');
+  await page.locator('input[accept=".json,application/json"]').setInputFiles({
+    name: 'two-column-audit.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(report)),
+  });
+  await expect(page.locator('.notices')).toContainText('Applied the decisions from "two-column-audit.json", written by PlotProof');
+  await expect(page.getByRole('group', { name: /Alternative chart/ })).toHaveAttribute('aria-label', /Flipper span by Species/);
+
+  // A report from before the alternative's variable was recorded says so.
+  const old = JSON.parse(JSON.stringify(report));
+  delete old.alternative.variable;
+  await page.locator('input[accept=".json,application/json"]').setInputFiles({
+    name: 'old-audit.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(old)),
+  });
+  await expect(page.locator('.notices')).toContainText(
+    'the report does not record that column\'s label, unit or measurement scale',
+  );
+});
+
 test('workspace: keyboard reading of chart values', async ({ page }) => {
   await page.goto('/?example=penguins');
   const chart = page.getByRole('group', { name: /Chart as specified/ });

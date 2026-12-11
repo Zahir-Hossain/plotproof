@@ -18,11 +18,28 @@ export interface ReportInput {
   y: VariableMeta;
   xLabel: string;
   specified: { spec: ChartSpec; analysis: Analysis };
-  alternative: { spec: ChartSpec; analysis: Analysis; label: string };
+  /**
+   * The alternative chart. It may be drawn from a different column, so it
+   * carries its own variable and x label; both fall back to the specified
+   * chart's when the alternative plots the same columns.
+   */
+  alternative: { spec: ChartSpec; analysis: Analysis; label: string; y?: VariableMeta; xLabel?: string };
+}
+
+/** How the numbers on one chart relate to the numbers in the file. */
+export interface UnitsBlock {
+  file: string;
+  display: string;
+  factor: number;
+  source: string;
 }
 
 interface ChartSection {
   spec: ChartSpec;
+  /** The variable on the value axis of THIS chart, with its x label. */
+  variable: VariableMeta & { xLabel: string };
+  /** The unit of THIS chart's values. `marks`, `axis` and the axis limits are in `display`. */
+  units: UnitsBlock;
   decisions: { key: string; label: string; value: string }[];
   rows: Analysis['model']['rows'];
   axis: { domain: [number, number]; automatic: [number, number]; barsDrawnFrom: number | null; scale: string };
@@ -39,6 +56,13 @@ interface ChartSection {
     spread: { method: string; value: number } | null;
   }[];
   findingCounts: Record<FindingKind, number>;
+  /**
+   * Decisions in `spec` that the chart could not honour and therefore did not
+   * use, each with the reason. An axis limit listed here was discarded and the
+   * automatic range was drawn instead, so `axis.domain` is what the findings
+   * were computed on, not `spec.yMin`/`spec.yMax`.
+   */
+  specIssues: string[];
 }
 
 export interface AuditReport {
@@ -46,9 +70,10 @@ export interface AuditReport {
   tool: { name: 'PlotProof'; version: string };
   generatedAt: string;
   dataset: ReportInput['dataset'];
+  /** The variable of the chart AS SPECIFIED. The alternative's own is in `alternative.variable`. */
   variable: VariableMeta & { xLabel: string };
-  /** How the numbers on the charts relate to the numbers in the file. */
-  units: { file: string; display: string; factor: number; source: string };
+  /** Units of the chart AS SPECIFIED. The alternative's own are in `alternative.units`. */
+  units: UnitsBlock;
   specified: ChartSection;
   alternative: ChartSection & { label: string };
   differences: { decision: string; specified: string; alternative: string }[];
@@ -62,11 +87,24 @@ function finiteOrNull(v: number): number | null {
   return Number.isFinite(v) ? v : null;
 }
 
-function section(spec: ChartSpec, analysis: Analysis): ChartSection {
+function unitsOf(y: VariableMeta): UnitsBlock {
+  const resolved = resolveUnits(y.unit, y.displayUnit);
+  if (typeof resolved === 'string') throw new Error(resolved);
+  return {
+    file: resolved.fileUnit,
+    display: resolved.displayUnit,
+    factor: resolved.factor,
+    source: y.unitSource ?? (y.unit ? 'declared' : 'none'),
+  };
+}
+
+function section(spec: ChartSpec, analysis: Analysis, y: VariableMeta, xLabel: string): ChartSection {
   const counts: Record<FindingKind, number> = { discrepancy: 0, consider: 0, note: 0, pass: 0 };
   for (const f of analysis.findings) counts[f.kind]++;
   return {
     spec,
+    variable: { ...y, xLabel },
+    units: unitsOf(y),
     decisions: SPEC_KEYS.map((k) => ({ key: k, label: DECISION_LABEL[k], value: describeDecision(spec, k) })),
     rows: analysis.model.rows,
     axis: {
@@ -87,6 +125,7 @@ function section(spec: ChartSpec, analysis: Analysis): ChartSection {
       spread: m.spreadEstimate,
     })),
     findingCounts: counts,
+    specIssues: analysis.model.specIssues,
   };
 }
 
@@ -99,22 +138,17 @@ export function buildReport(input: ReportInput): AuditReport {
     alternative: describeDecision(alternative.spec, k),
   }));
   const references = [...new Set(specified.analysis.findings.flatMap((f) => f.references))];
-  const resolved = resolveUnits(input.y.unit, input.y.displayUnit);
-  if (typeof resolved === 'string') throw new Error(resolved);
+  const altY = alternative.y ?? input.y;
+  const altXLabel = alternative.xLabel ?? input.xLabel;
   return {
     schema: 'plotproof-audit/1',
     tool: { name: 'PlotProof', version: input.toolVersion },
     generatedAt: input.generatedAt,
     dataset: input.dataset,
     variable: { ...input.y, xLabel: input.xLabel },
-    units: {
-      file: resolved.fileUnit,
-      display: resolved.displayUnit,
-      factor: resolved.factor,
-      source: input.y.unitSource ?? (input.y.unit ? 'declared' : 'none'),
-    },
-    specified: section(specified.spec, specified.analysis),
-    alternative: { ...section(alternative.spec, alternative.analysis), label: alternative.label },
+    units: unitsOf(input.y),
+    specified: section(specified.spec, specified.analysis, input.y, input.xLabel),
+    alternative: { ...section(alternative.spec, alternative.analysis, altY, altXLabel), label: alternative.label },
     differences,
     findings: specified.analysis.findings,
     notEvaluated: specified.analysis.notEvaluated,
@@ -163,7 +197,7 @@ export function reportToMarkdown(r: AuditReport): string {
       ? `- Unit of the numbers in the file: ${r.units.file} (${sourceText})${r.units.factor !== 1 ? `; shown in ${r.units.display}, every value ${describeFactor(r.units.factor)}` : '; shown unconverted'}`
       : '- Unit of the numbers in the file: not stated',
   );
-  const meas = { ratio: 'zero means none', interval: 'zero is arbitrary', unknown: 'not stated' }[r.variable.measurement];
+  const meas = { ratio: 'zero means none', interval: 'zero is arbitrary', unknown: 'not stated' }[r.variable.measurement] ?? 'not stated';
   out.push(`- Measurement scale of ${r.variable.label}: ${meas}`);
   for (const i of r.dataset.issues) out.push(`- ${i.level === 'info' ? 'Note' : 'Warning'}: ${i.message}`);
   out.push('');
@@ -172,9 +206,12 @@ export function reportToMarkdown(r: AuditReport): string {
   out.push(`| Decision | As specified | Alternative: ${mdEscape(r.alternative.label)} |`);
   out.push('|---|---|---|');
   r.specified.decisions.forEach((d, i) => {
-    const alt = r.alternative.decisions[i]!;
-    const changed = alt.value !== d.value;
-    out.push(`| ${d.label} | ${mdEscape(d.value)} | ${changed ? '**' : ''}${mdEscape(alt.value)}${changed ? '**' : ''} |`);
+    // A report read from disk may be truncated or from another writer, so the
+    // alternative's row is not assumed to exist.
+    const alt = r.alternative.decisions[i];
+    const changed = !!alt && alt.value !== d.value;
+    const altCell = alt ? mdEscape(alt.value) : 'not stated';
+    out.push(`| ${d.label} | ${mdEscape(d.value)} | ${changed ? '**' : ''}${altCell}${changed ? '**' : ''} |`);
   });
   out.push('');
   const rows = r.specified.rows;
@@ -186,6 +223,14 @@ export function reportToMarkdown(r: AuditReport): string {
     `Axis as specified: ${fmt(r.specified.axis.domain[0])} to ${fmt(r.specified.axis.domain[1])}${r.units.display ? ` ${r.units.display}` : ''} (${r.specified.axis.scale})${r.specified.axis.barsDrawnFrom !== null ? `, bars drawn from ${fmt(r.specified.axis.barsDrawnFrom)}` : ''}.`,
   );
   out.push('');
+  // A decision the chart could not honour is in the table above but was not
+  // drawn. Saying so here keeps the table and the axis line from contradicting
+  // each other.
+  const notApplied = (sec: { specIssues?: string[] }, which: string): void => {
+    for (const m of sec.specIssues ?? []) out.push(`Not applied to the chart ${which}: ${m}`, '');
+  };
+  notApplied(r.specified, 'as specified');
+  notApplied(r.alternative, `"${r.alternative.label}"`);
   out.push('## Values as specified');
   out.push('');
   out.push('| Mark | Value | n | Mean | Median | SD | 95% CI of mean | Drawn |');
@@ -235,6 +280,16 @@ export function reportToMarkdown(r: AuditReport): string {
     `"${r.alternative.label}": ${alt.discrepancy} ${alt.discrepancy === 1 ? 'discrepancy' : 'discrepancies'}, ${alt.consider} ${alt.consider === 1 ? 'point' : 'points'} to consider, ${alt.note} ${alt.note === 1 ? 'note' : 'notes'}.`,
   );
   out.push('');
+  // The alternative can be drawn from another column, in which case its counts
+  // are about a different variable and its numbers are in a different unit.
+  const av = r.alternative.variable;
+  if (av && (av.label !== r.variable.label || r.alternative.units.display !== r.units.display)) {
+    const au = r.alternative.units;
+    out.push(
+      `It plots ${av.label}${au.display ? ` (${au.display})` : ''} by ${av.xLabel}, not ${r.variable.label}${r.units.display ? ` (${r.units.display})` : ''} by ${r.variable.xLabel}. Its axis range and any value quoted for it are in ${au.display || 'the unit of the file'}${au.file && au.factor !== 1 ? `, which is the file's ${au.file} ${describeFactor(au.factor)}` : ''}. The two charts' numbers are therefore not comparable as printed.`,
+      '',
+    );
+  }
   if (r.references.length) {
     out.push('## References');
     out.push('');

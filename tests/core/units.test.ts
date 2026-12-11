@@ -189,6 +189,9 @@ describe('converting values is not relabelling them', () => {
     expect(back.ok).toBe(true);
     if (!back.ok) return;
     expect(back.state.y.unit).toBe('g');
-    expect(back.state.warnings.join(' ')).toContain('no number was relabelled');
+    expect(back.state.warnings.join(' ')).toContain('g was kept; the relabelling in the report was not applied');
+    // The sentence may not deny a conversion: none was applied here, and when
+    // one is (a display unit in the report) it is reported separately.
+    expect(back.state.warnings.join(' ')).not.toContain('no value was converted');
   });
 });
