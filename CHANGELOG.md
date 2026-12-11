@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.1.0-dev, tenth session (12 December 2026)
+
+The last two defects any validation pass had left open, both in
+`checkBarProportion`, neither of them arithmetic.
+
+- **A sentence that named the wrong reason.** Two conditions reach the branch
+  that cannot compute a length ratio -- fewer than two bars with any length, and
+  a baseline on the far side of zero from the values -- and both printed "With
+  fewer than two visible bars there is no length ratio to compare." On an axis
+  running from -100 to -5 with three positive bars, that is false in a report
+  whose selling point is auditability. The sentence now names the condition that
+  applied, and the one-bar case says so without a count that could be wrong.
+- **An arithmetic line that substituted a number it did not show.** When a bar
+  runs past the end of the axis, the renderer draws it only to the axis maximum,
+  and the drawn ratio is taken between the drawn tops. The `how` line therefore
+  read `Drawn ratio = (120 - 90) / (100 - 90) = 3` for a bar of value 1,000,
+  with the 120 appearing nowhere in `values` and nothing saying where it came
+  from. The clipping is now named in the arithmetic, both drawn tops are in
+  `values` so the ratio can be recomputed from the finding alone, and the limits
+  sentence says the ratio reflects the clipping as well as the baseline.
+
+**What is still the founder's to decide is unchanged and is now narrower.** The
+headline lie factor still mixes a clipped drawn length with an unclipped value,
+and for `A: 100, B: 110, C: 1,000` on an axis of 90 to 120 it still reports
+0.222 -- a chart understating by 4.5x -- where the truncated baseline alone
+exaggerates by 10x. Nothing above changes that number. The question is whether
+the headline should become two quantities (baseline lie factor, and the loss to
+clipping) or stay as one; both are a short patch either way, and the choice is a
+product decision rather than a defect to fix overnight.
+
+**Verified.** Typecheck, lint and build clean; **206/206 unit tests** (5 added),
+12/12 Playwright on Chromium. The clipped-bar case read in the rendered page at
+1440 px and 390 px on a build confirmed to be the one just made, which is what
+caught two faults in the first version of this change: a clumsy caveat sentence,
+and a `values` field named `clippedBars` that counts only the two bars in the
+ratio while the separate `clipped-bars` check counts every clipped bar on the
+chart. **Four negative controls, one process each, all caught, every restore
+verified by SHA-256.**
+
 ## 0.1.0-dev, ninth session (12 December 2026)
 
 A fourth validation pass, aimed at the one part of the product no earlier pass

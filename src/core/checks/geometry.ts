@@ -74,6 +74,16 @@ export function checkBarProportion(ctx: CheckContext): CheckOutput {
   }
 
   if (visible.length < 2 || a <= 0) {
+    // Two different reasons reach this branch and only one of them is about
+    // how many bars there are, so the sentence has to name the one that
+    // applied: with three bars on an axis that lies wholly the other side of
+    // zero, "fewer than two visible bars" is simply false.
+    const noRatio =
+      a <= 0
+        ? `The axis runs from ${fv(ctx, model.yDomain[0])} to ${fv(ctx, model.yDomain[1])}, so the baseline at ${fv(ctx, anchor)} is on the far side of zero from the values and every bar is drawn longer than its own value. There is no ratio of truncated lengths to report.`
+        : visible.length === 0
+          ? `No bar reaches past ${fv(ctx, anchor)}, so there are no lengths to compare.`
+          : `Only one bar reaches past ${fv(ctx, anchor)}, so there is no second length to compare it with.`;
     return {
       findings: [
         finding({
@@ -83,7 +93,7 @@ export function checkBarProportion(ctx: CheckContext): CheckOutput {
           observed: `Every bar grows from ${fv(ctx, anchor)}, so its length shows the value minus ${fv(ctx, anchor)} rather than the value.`,
           why: 'Readers judge bars by their length. When bars start away from zero, lengths are not proportional to the values.',
           how: [`Bars are drawn from b = ${fp(anchor)}`],
-          limits: 'With fewer than two visible bars there is no length ratio to compare.',
+          limits: noRatio,
           alternatives,
           values: { anchor },
           references: [REFS.tufte],
@@ -102,8 +112,20 @@ export function checkBarProportion(ctx: CheckContext): CheckOutput {
   const lieFactor = dataRatio === 1 ? null : (drawnRatio - 1) / (dataRatio - 1);
   const s = (v: number) => fv(ctx, sign * v);
 
+  // The drawn top of a bar that runs past the end of the axis is the axis
+  // maximum, not the bar's value. The drawn ratio then measures the baseline
+  // AND the clipping together, so the substituted number has to appear in the
+  // arithmetic rather than arriving unexplained.
+  const clipped = [
+    ...(vmaxDrawnTop < longest.v ? [longest] : []),
+    ...(vminDrawnTop < shortest.v ? [shortest] : []),
+  ];
   const how = [
     `Bars are drawn from b = ${fp(anchor)}`,
+    ...clipped.map(
+      (d) =>
+        `${d.m.label} runs past the end of the axis, so it is drawn only to ${fp(sign * far)} and not to its value of ${fp(sign * d.v)}`,
+    ),
     `Drawn ratio = (${fp(sign * vmaxDrawnTop)} − ${fp(anchor)}) / (${fp(sign * vminDrawnTop)} − ${fp(anchor)}) = ${fr(drawnRatio)}`,
     `Data ratio = ${fp(sign * longest.v)} / ${fp(sign * shortest.v)} = ${fr(dataRatio)}`,
   ];
@@ -129,7 +151,10 @@ export function checkBarProportion(ctx: CheckContext): CheckOutput {
         why,
         how,
         limits:
-          'This describes the drawing, not the data or the intent of whoever made it. A floor above zero is a reasonable choice for dots or lines, where position rather than length carries the value. Whether the difference between groups matters is a question about the subject, not something this check can answer.',
+          'This describes the drawing, not the data or the intent of whoever made it. A floor above zero is a reasonable choice for dots or lines, where position rather than length carries the value. Whether the difference between groups matters is a question about the subject, not something this check can answer.' +
+          (clipped.length
+            ? ` And ${clipped.length === 1 ? 'the longest bar in that ratio is' : 'both bars in that ratio are'} cut off by the end of the axis, so the ratio reflects that clipping as well as the baseline. The clipping is reported on its own by the check for bars that run past the axis.`
+            : ''),
         marks: [shortest.m.key, longest.m.key],
         alternatives,
         values: {
@@ -141,6 +166,14 @@ export function checkBarProportion(ctx: CheckContext): CheckOutput {
           drawnRatio,
           dataRatio,
           lieFactor,
+          // The tops the drawn ratio was actually taken between, so every
+          // number in its arithmetic appears here. They differ from the values
+          // above only when a bar is cut off by the end of the axis. The count
+          // is of the two bars in THIS ratio, not of every clipped bar on the
+          // chart, which is what the clipped-bars check reports.
+          drawnTopLongest: sign * vmaxDrawnTop,
+          drawnTopShortest: sign * vminDrawnTop,
+          clippedInRatio: clipped.length,
         },
         references: [REFS.tufte],
       }),

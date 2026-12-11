@@ -349,3 +349,67 @@ describe('one "and" per list', () => {
     expect(f.observed).not.toContain('F (6) and 2 more');
   });
 });
+
+/**
+ * The ninth session (12 December 2026). Two findings the earlier passes had
+ * recorded and left: a sentence that names the wrong reason, and an arithmetic
+ * line that substitutes a number it does not show.
+ */
+describe('the bar-proportion finding says which arithmetic it could not do', () => {
+  it('names the axis, not a bar count, when the baseline is the far side of zero', () => {
+    const a = run('g,v\na,100\nb,110\nc,120\n', { x: 'g', y: 'v', yMin: -100, yMax: -5 });
+    const f = byId(a, 'bar-proportion')!;
+    // Three bars are present, so a sentence about "fewer than two" is false.
+    expect(a.model.marks.length).toBe(3);
+    expect(f.limits).toBe(
+      'The axis runs from −100 to −5, so the baseline at −5 is on the far side of zero from the values and every bar is drawn longer than its own value. There is no ratio of truncated lengths to report.',
+    );
+    expect(f.limits).not.toContain('fewer than two');
+  });
+
+  it('still says so when there really is only one bar with any length', () => {
+    const a = run('g,v\na,100\nb,110\n', { x: 'g', y: 'v', yMin: 105, yMax: 130 });
+    const f = byId(a, 'bar-proportion')!;
+    expect(f.limits).toBe('Only one bar reaches past 105, so there is no second length to compare it with.');
+  });
+});
+
+describe('a bar cut off by the axis is named in the arithmetic that used it', () => {
+  const clipped = run('g,v\na,100\nb,110\nc,1000\n', { x: 'g', y: 'v', yMin: 90, yMax: 120 });
+  const intact = run('g,v\na,100\nb,110\nc,120\n', { x: 'g', y: 'v', yMin: 90, yMax: 130 });
+
+  it('states that the drawn top is the end of the axis and not the value', () => {
+    const f = byId(clipped, 'bar-proportion')!;
+    expect(f.how).toEqual([
+      'Bars are drawn from b = 90',
+      'c runs past the end of the axis, so it is drawn only to 120 and not to its value of 1,000',
+      'Drawn ratio = (120 − 90) / (100 − 90) = 3',
+      'Data ratio = 1,000 / 100 = 10',
+      'Lie factor = (3 − 1) / (10 − 1) = 0.222',
+    ]);
+    // Every number in that arithmetic is now in `values`, so the ratio can be
+    // recomputed from the finding alone.
+    expect(f.values).toMatchObject({ drawnTopLongest: 120, drawnTopShortest: 100, clippedInRatio: 1, longest: 1000 });
+  });
+
+  it('says the ratio measures the baseline and the cutting off together', () => {
+    expect(byId(clipped, 'bar-proportion')!.limits).toContain(
+      'And the longest bar in that ratio is cut off by the end of the axis, so the ratio reflects that clipping as well as the baseline.',
+    );
+    // The clipping itself is still reported as its own discrepancy.
+    expect(byId(clipped, 'clipped-bars')!.kind).toBe('discrepancy');
+  });
+
+  it('adds none of that to a chart where nothing is cut off', () => {
+    const f = byId(intact, 'bar-proportion')!;
+    expect(f.how).toEqual([
+      'Bars are drawn from b = 90',
+      'Drawn ratio = (120 − 90) / (100 − 90) = 3',
+      'Data ratio = 120 / 100 = 1.2',
+      'Lie factor = (3 − 1) / (1.2 − 1) = 10',
+    ]);
+    expect(f.limits).not.toContain('cut off');
+    expect(f.values).toMatchObject({ clippedInRatio: 0 });
+    expect(byId(intact, 'clipped-bars')).toBeUndefined();
+  });
+});
