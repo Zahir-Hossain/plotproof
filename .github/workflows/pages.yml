@@ -1,10 +1,23 @@
 name: Deploy demo to GitHub Pages
 
-# Manual only while the repository is private: GitHub Pages is not available
-# for private repositories on a free account. At release, make the repository
-# public, enable Pages (Settings > Pages > Source: GitHub Actions), and add
-# `push: branches: [main]` back here.
+# The repository became public on 11 December 2026, so the demo can be served
+# from GitHub Pages and `main` deploys on every push again.
+#
+# Pages still has to be switched on by hand, once:
+#   Settings > Pages > Build and deployment > Source: GitHub Actions
+# That cannot be done from a workflow. `actions/configure-pages` with
+# `enablement: true` was tried in the sibling repository on 29 December and the
+# API refused it: "Create Pages site failed. Error: Resource not accessible by
+# integration". Until the switch is thrown, this workflow builds and then fails
+# at the configure step.
+#
+# `base` is './' in vite.config.ts, so the built asset paths are relative and
+# the site works from a subdirectory. Verified by serving dist/ under
+# /plotproof/ and loading it headless: no request returned 400 or worse and the
+# console was clean.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -12,9 +25,11 @@ permissions:
   pages: write
   id-token: write
 
+# Never cancel a deployment half way: a cancelled deploy can leave the site
+# serving a partially replaced tree.
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy:
