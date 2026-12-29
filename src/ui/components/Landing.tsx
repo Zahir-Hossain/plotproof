@@ -1,10 +1,10 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { analyze } from '../../core/analyze';
 import { parseCsv } from '../../core/csv';
 import { formatRatio } from '../../core/format';
 import type { DataIssue } from '../../core/types';
 import { SAMPLES } from '../../app/samples';
-import { useElementWidth } from '../lib/hooks';
+import { useElementWidth, usePrefersReducedMotion } from '../lib/hooks';
 import { Chart } from './Chart';
 import { KindIcon, Logo } from './Icons';
 import { ProportionGauge } from './ProportionGauge';
@@ -23,6 +23,19 @@ const penguins = SAMPLES.find((s) => s.id === 'penguins')!;
 
 function Specimen() {
   const [zero, setZero] = useState(false);
+  // The specimen demonstrates itself: the same three numbers, on the cut axis
+  // and on the honest one, back and forth. It stops for good the moment the
+  // reader touches the button, waits while they are pointing at it or have
+  // focus in it, and never starts under prefers-reduced-motion.
+  const reduced = usePrefersReducedMotion();
+  const [demo, setDemo] = useState(true);
+  const [held, setHeld] = useState(false);
+  const running = demo && !held && !reduced;
+  useEffect(() => {
+    if (!running) return;
+    const t = window.setTimeout(() => setZero((z) => !z), zero ? 3600 : 4400);
+    return () => window.clearTimeout(t);
+  }, [running, zero]);
   const [ref, width] = useElementWidth<HTMLDivElement>(480);
   const dataset = useMemo(() => parseCsv(penguins.csv, penguins.file).dataset!, []);
   const meta = penguins.columns.body_mass_g!;
@@ -35,7 +48,14 @@ function Specimen() {
   const chartW = Math.min(width, 520);
 
   return (
-    <figure className="specimen" ref={ref}>
+    <figure
+      className="specimen"
+      ref={ref}
+      onPointerEnter={() => setHeld(true)}
+      onPointerLeave={() => setHeld(false)}
+      onFocus={() => setHeld(true)}
+      onBlur={() => setHeld(false)}
+    >
       <div className="specimen-head">
         <span className="finding-kind">
           <KindIcon kind={zero ? 'pass' : 'discrepancy'} />
@@ -59,7 +79,10 @@ function Specimen() {
       />
       <ProportionGauge drawnRatio={drawnRatio} dataRatio={dataRatio} shortLabel="Adelie" longLabel="Gentoo" width={Math.min(chartW, 400)} />
       <div className="specimen-actions">
-        <button type="button" className="button" aria-pressed={zero} onClick={() => setZero(!zero)}>
+        <button type="button" className="button" aria-pressed={zero} onClick={() => {
+            setDemo(false);
+            setZero(!zero);
+          }}>
           {zero ? 'Restore the 3,500 g axis' : 'Start the axis at zero'}
         </button>
       </div>

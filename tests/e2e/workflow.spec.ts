@@ -14,6 +14,26 @@ async function axe(page: Page) {
   });
 }
 
+test('landing: the specimen demonstrates itself until the reader takes over', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/');
+  const title = page.locator('.specimen-title');
+  await expect(title).toContainText("Gentoo's bar is drawn");
+  await expect(title).toContainText('Bars start at zero', { timeout: 9000 }); // nobody touched anything
+  await page.getByRole('button', { name: 'Restore the 3,500 g axis' }).click();
+  await page.mouse.move(2, 2); // pointer gone, focus gone: still the reader's choice
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.waitForTimeout(6000);
+  await expect(title).toContainText("Gentoo's bar is drawn");
+});
+
+test('landing: the specimen holds still under reduced motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  await page.waitForTimeout(6000);
+  await expect(page.locator('.specimen-title')).toContainText("Gentoo's bar is drawn");
+});
+
 test('landing: the specimen demonstrates the axis decision', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('See what your data is really saying.');
